@@ -1,89 +1,76 @@
-import streamlit as st
-import numpy as np
-import scipy.linalg as la
-from scipy.optimize import minimize
+"""Interface interactive : streamlit run app.py"""
+
 import matplotlib.pyplot as plt
+import numpy as np
+import streamlit as st
 
-st.set_page_config(page_title="Cat Qubit Simulator", layout="wide")
+from catqubit.physics import (
+    calibrate_z_gate, cat, cat_lifetimes, suggested_dimension, wigner, z_gate_theory,
+)
 
-# --- 1. PARTIE PHYSIQUE QUANTIQUE (Le moteur de calcul) ---
-class BosonicCatQubitTwin:
-    def __init__(self, N_fock=30, alpha=2.0):
-        self.dim = N_fock
-        self.alpha = alpha
-        self.a = np.diag(np.sqrt(np.arange(1, N_fock)), k=1).astype(complex)
-        self.a_dag = self.a.conj().T
-        self.N_op = self.a_dag @ self.a
-        self.parity_op = la.expm(1j * np.pi * self.N_op)
-        self.cat_plus = self.build_cat_state(parity=+1)
-        self.cat_minus = self.build_cat_state(parity=-1)
+st.set_page_config(page_title="Simulateur de qubit de chat", layout="wide")
+st.title("🐈 Simulateur de qubit de chat bosonique")
+st.caption("États chats, fonction de Wigner exacte, porte Z sur un chat de Kerr, "
+           "protection contre les bit-flips d'un chat dissipatif.")
 
-    def displacement_op(self, z):
-        return la.expm(z * self.a_dag - np.conj(z) * self.a)
+alpha = st.sidebar.slider("Amplitude α", 0.5, 3.0, 2.0, 0.1)
+N = max(25, suggested_dimension(alpha, 1e-12) + 10)
+st.sidebar.write(f"Troncature de Fock : **N = {N}** (poids perdu < 10⁻¹²)")
 
-    def coherent_state(self, z):
-        vac = np.zeros(self.dim, dtype=complex)
-        vac[0] = 1.0
-        return self.displacement_op(z) @ vac
 
-    def build_cat_state(self, parity=+1):
-        state = self.coherent_state(self.alpha) + (1 if parity > 0 else -1) * self.coherent_state(-self.alpha)
-        return state / la.norm(state)
+@st.cache_data
+def _wigner(alpha, sign, N):
+    g = np.linspace(-4.5, 4.5, 161)
+    return g, wigner(cat(N, alpha, sign), g, g)
 
-    def verify_parity_symmetry(self):
-        p_plus = np.vdot(self.cat_plus, self.parity_op @ self.cat_plus).real
-        p_minus = np.vdot(self.cat_minus, self.parity_op @ self.cat_minus).real
-        return p_plus, p_minus
 
-    def wigner_function(self, psi, x_vec, p_vec):
-        W = np.zeros((len(p_vec), len(x_vec)))
-        for i, pv in enumerate(p_vec):
-            for j, xv in enumerate(x_vec):
-                z = (xv + 1j * pv) / np.sqrt(2)
-                D_z = self.displacement_op(z)
-                W[i, j] = (2.0 / np.pi) * np.vdot(psi, (D_z @ self.parity_op @ D_z.conj().T) @ psi).real
-        return W
+@st.cache_data
+def _lifetimes(k1, kphi):
+    nb = np.arange(0.5, 5.01, 0.5)
+    r = np.array([cat_lifetimes(np.sqrt(x), kappa1=k1, kappa_phi=kphi) for x in nb])
+    return nb, r
 
-    def calibrate_z_gate(self):
-        a2 = self.a @ self.a
-        a_dag2 = self.a_dag @ self.a_dag
-        H_cat = -(a_dag2 @ a2) + (self.alpha ** 2) * (a_dag2 + a2)
 
-        def loss(params):
-            H_drive = params[0] * (self.a + self.a_dag) + params[1] * self.N_op
-            final_state = la.expm(-1j * (H_cat + H_drive)) @ self.cat_plus
-            return 1.0 - np.abs(np.vdot(self.cat_minus, final_state)) ** 2
+tab1, tab2, tab3 = st.tabs(["Fonctions de Wigner", "Porte Z", "Bit-flip vs phase-flip"])
 
-        res = minimize(loss, x0=[0.3, 0.0], method='Nelder-Mead')
-        return res.x, 1.0 - res.fun
+with tab1:
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Photons moyens |α|²", f"{alpha**2:.2f}")
+    c2.metric("Recouvrement ⟨−α|α⟩", f"{np.exp(-2 * alpha**2):.2e}")
+    c3.metric("W(0, 0) de |C+⟩ × π", "+1 (parité paire)")
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.2), constrained_layout=True)
+    for ax, s, lab in zip(axes, (+1, -1), ("|C+⟩", "|C−⟩")):
+        g, W = _wigner(alpha, s, N)
+        im = ax.contourf(g, g, W, levels=50, cmap="RdBu_r", vmin=-1 / np.pi, vmax=1 / np.pi)
+        ax.set(title=f"{lab}, α = {alpha}", xlabel="x", ylabel="p", aspect="equal")
+    fig.colorbar(im, ax=axes, shrink=0.85)
+    st.pyplot(fig)
+    st.markdown("Les franges au centre sont des interférences quantiques : la valeur "
+                "W(0,0) = ±1/π mesure directement la parité du chat.")
 
-# --- 2. PARTIE SITE WEB INTERACTIF (Ce que voit le recruteur) ---
-st.title("🐈 Simulateur de Cat Qubit & Calibration Quantique")
-st.write("Déplacez le curseur à gauche pour modifier le nombre de photons et observer les interférences quantiques en direct.")
+with tab2:
+    T = st.slider("Durée de la porte T (unités de 1/K)", 0.5, 5.0, 1.0, 0.25)
+    if st.button("🚀 Calibrer la porte Z"):
+        eps, fid = calibrate_z_gate(N, alpha, T)
+        th = z_gate_theory(alpha, T)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("ε_Z calibré", f"{eps:.4f}")
+        c2.metric("ε_Z théorique π/(4αT)", f"{th:.4f}", f"{(eps / th - 1) * 100:+.2f} %")
+        c3.metric("Fidélité", f"{fid * 100:.3f} %")
+        if fid < 0.99:
+            st.warning("Fidélité limitée : α trop petit ou porte trop rapide, la "
+                       "commande fait fuir l'état hors du sous-espace du qubit.")
 
-alpha = st.sidebar.slider("Amplitude du Qubit (α)", 0.5, 3.0, 2.0, 0.1)
-twin = BosonicCatQubitTwin(N_fock=25, alpha=alpha)
-p_even, p_odd = twin.verify_parity_symmetry()
-
-col1, col2, col3 = st.columns(3)
-col1.metric("Photons moyens |α|²", f"{alpha**2:.2f}")
-col2.metric("Parité État Pair", f"{p_even:+.4f}")
-col3.metric("Parité État Impair", f"{p_odd:+.4f}")
-
-grid = np.linspace(-4.0, 4.0, 40)
-W_plus = twin.wigner_function(twin.cat_plus, grid, grid)
-W_minus = twin.wigner_function(twin.cat_minus, grid, grid)
-
-fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-im0 = axes[0].contourf(grid, grid, W_plus, levels=40, cmap="RdBu_r", vmin=-0.65, vmax=0.65)
-axes[0].set_title(f"État Chat Pair |C+⟩ (α = {alpha})")
-plt.colorbar(im0, ax=axes[0])
-
-im1 = axes[1].contourf(grid, grid, W_minus, levels=40, cmap="RdBu_r", vmin=-0.65, vmax=0.65)
-axes[1].set_title(f"État Chat Impair |C-⟩ (α = {alpha})")
-plt.colorbar(im1, ax=axes[1])
-st.pyplot(fig)
-
-if st.button("🚀 Lancer la calibration automatique de la porte quantique Z"):
-    opt_params, fid = twin.calibrate_z_gate()
-    st.success(f"Porte calibrée avec succès ! Fidélité : {fid*100:.2f}% (Impulsion optimale = {opt_params[0]:.3f})")
+with tab3:
+    k1 = st.select_slider("κ₁/κ₂ (perte d'un photon)", [1e-3, 3e-3, 1e-2, 3e-2, 1e-1], 1e-2)
+    kphi = st.select_slider("κ_φ/κ₂ (déphasage)", [0.0, 1e-3, 1e-2, 1e-1], 0.0)
+    nb, r = _lifetimes(k1, kphi)
+    fig, ax = plt.subplots(figsize=(6.5, 4))
+    ax.semilogy(nb, 1 / r[:, 0], "o-", color="C3", label="bit-flip 1/Γ_X")
+    ax.semilogy(nb, 1 / r[:, 1], "s-", color="C0", label="phase-flip 1/Γ_Z")
+    ax.set(xlabel="|α|²", ylabel="temps de vie (1/κ₂)")
+    ax.legend()
+    st.pyplot(fig)
+    st.markdown("Le temps de bit-flip croît exponentiellement avec |α|² tandis que le "
+                "temps de phase-flip ne décroît que comme 1/|α|² : c'est le biais de bruit "
+                "exploité par les qubits de chat.")
