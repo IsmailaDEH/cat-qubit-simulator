@@ -78,3 +78,19 @@ def cat_lifetimes(
         N = max(20, suggested_dimension(alpha, 1e-12) + 8)
     spec = SystemSpec(N=N, alpha=alpha, kappa2=kappa2, kappa1=kappa1, kappa_phi=kappa_phi)
     return spectral_rates(spec)
+
+
+def steady_state(spec: SystemSpec) -> CArray:
+    """État stationnaire ρ∞ (noyau de ℒ, normalisé par Tr ρ = 1 ; docs/modele.md §8.4).
+
+    Unique si le noyau est de dimension 1 (vrai dès que κ₁ > 0 pour le chat dissipatif).
+    """
+    N = spec.N
+    L = liouvillian(spec.hamiltonian(), spec.jump_operators())
+    A = L.copy()
+    A[0, :] = np.eye(N).reshape(-1, order="F")  # ligne 0 ← contrainte de trace
+    b = np.zeros(N * N, dtype=complex)
+    b[0] = 1.0
+    rho = la.solve(A, b).reshape(N, N, order="F")
+    out: CArray = 0.5 * (rho + rho.conj().T)
+    return out

@@ -146,13 +146,20 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
 - 25 nouveaux tests (41 au total).
 - **Non-régression** : `analyse.py` redonne `resultats.json` à 10⁻⁹ près, sauf Γ_X(|α|² = 6) ≈ 7 × 10⁻¹⁰ (écart 0,3 %). Cette valeur est au plancher de précision de la diagonalisation dense (ε_machine‖ℒ‖ ~ 10⁻¹²) et l'écart vient de la version de LAPACK. À traiter en phase 6 (valeur propre la plus proche de 0 par shift-invert).
 
+### Phase 2 — terminée
+- `core/solvers/` : `solve_exact` (propagateur e^{ℒΔt}, réutilisé sur grille uniforme) et `solve_rk4` (forme matricielle O(N³), instants de sortie atteints exactement) ; `Solution`, `Tolerances`, contrôles d'invariants à chaque instant de sortie (l'erreur indique l'instant fautif).
+- `core/observables.py` (n, Π, Z_L, X_L, pureté) ; `steady_state` dans `lindblad.py`.
+- `docs/modele.md` §8 : schémas, stabilité, calibration du pas, solutions analytiques.
+- Tests (24) : oscillateur amorti, bain thermique, déphasage pur, chat de Kerr commandé (= fidélité de la porte Z), taux Γ_X et Γ_Z ajustés sur la dynamique = spectre à 10⁻³, état stationnaire, RK4 vs référence (< 10⁻⁸), **ordre 4 mesuré**, calibration du pas (erreur < 3 × cible), instabilité détectée, troncature détectée en cours d'évolution, entrées invalides.
+- Constat : le pas de stabilité garanti suffit pour les problèmes raides (~10⁻¹²) mais pas pour les problèmes lents (2 × 10⁻⁷) ; d'où la calibration par doublement de pas.
+
 ## 7. Avancement
 
 | Phase | Statut | Commit |
 |---|---|---|
 | 0 — Plan | ✅ validé | `PLAN.md` |
 | 1 — Socle | ✅ 41 tests, ruff, mypy (strict sur `core/`) | voir journal |
-| 2 — Intégration de référence | ☐ | |
+| 2 — Intégration de référence | ✅ 65 tests | voir journal |
 | 3 — Monte-Carlo | ☐ | |
 | 4 — CLI, config, sorties | ☐ | |
 | 5 — Figures, non-régression | ☐ | |

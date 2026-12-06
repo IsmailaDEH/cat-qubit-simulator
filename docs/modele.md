@@ -94,6 +94,46 @@ Ces erreurs ont le code de sortie 3 dans la CLI.
 
 Projetée sur $\{\lvert\pm\alpha\rangle\}$, $a + a^\dagger \approx 2\alpha Z_L$ ; la commande réalise $U = e^{-2i\varepsilon_Z\alpha T Z_L}$, qui envoie $\lvert C_+\rangle \to \lvert C_-\rangle$ pour $2\varepsilon_Z\alpha T = \pi/2$, d'où $\varepsilon_Z^{th} = \pi/(4\alpha T)$. La calibration maximise $F(\varepsilon_Z) = \lvert\langle C_-\rvert e^{-iHT}\lvert C_+\rangle\rvert^2$ (exponentielle exacte, recherche bornée dans $[0{,}3,\,1{,}7]\,\varepsilon_Z^{th}$).
 
+## 8. Intégration temporelle de l'équation maîtresse
+
+On résout $\dot\rho = \mathcal L\rho$ pour $t \in [0, T]$ avec $\rho(0) = \rho_0$ (matrice densité valide), sur une grille de sortie $0 = t_0 < t_1 < \dots < t_M$ strictement croissante (sinon `ConfigError`).
+
+### 8.1 Référence exacte (`solver = "exact"`)
+
+$\mathrm{vec}\,\rho(t_{i}) = e^{\mathcal L (t_{i}-t_{i-1})}\,\mathrm{vec}\,\rho(t_{i-1})$, avec $\mathcal L$ dense (§5) et l'exponentielle calculée par `scipy.linalg.expm` (Padé + scaling-squaring, précision ~ machine). Sur grille uniforme, le propagateur $P = e^{\mathcal L\Delta t}$ est calculé une seule fois. Seule erreur : arrondi, accumulé sur $M$ produits. Coût mémoire $O(N^4)$, temps $O(N^6)$ ; domaine : $N \lesssim 40$. C'est la **référence** contre laquelle tous les autres solveurs sont validés.
+
+### 8.2 Runge–Kutta d'ordre 4 à pas fixe (`solver = "rk4"`)
+
+Sous forme matricielle (coût $O(N^3)$ par évaluation, sans former $\mathcal L$) :
+
+$$f(\rho) = -i\,(H_{\text{eff}}\rho - \rho H_{\text{eff}}^\dagger) + \sum_k L_k\rho L_k^\dagger,\qquad H_{\text{eff}} = H - \tfrac i2\sum_k L_k^\dagger L_k,$$
+
+$k_1 = f(\rho)$, $k_2 = f(\rho + \tfrac h2 k_1)$, $k_3 = f(\rho + \tfrac h2 k_2)$, $k_4 = f(\rho + h k_3)$, $\rho \leftarrow \rho + \tfrac h6(k_1 + 2k_2 + 2k_3 + k_4)$.
+
+- Chaque intervalle de sortie $[t_{i-1}, t_i]$ est découpé en $\lceil (t_i - t_{i-1})/h \rceil$ pas égaux : les instants de sortie sont atteints exactement.
+- Erreur globale $O(h^4)$ (ordre mesuré par les tests). La trace est conservée **exactement** à l'arrondi près ($\mathrm{Tr}\,f(\rho) = 0$), l'hermiticité aussi ; la positivité ne l'est qu'à $O(h^5)$ près par pas.
+- **Stabilité** : la région de stabilité absolue de RK4 contient l'intervalle $h\lambda \in [-2{,}78, 0]$ de l'axe réel. On majore le rayon spectral par $\rho(\mathcal L) \le \Lambda = 2\lVert H\rVert_2 + 2\sum_k \lVert L_k\rVert_2^2$ ; $h_0 = 2{,}5/\Lambda$ est donc toujours stable. Mesuré : $\Lambda/\rho(\mathcal L) \approx 2$ à $3{,}6$ (chat dissipatif $N=20$ : diverge à $4h_0$, stable à $2h_0$). Un pas imposé avec $h\Lambda > 2{,}78$ produit un avertissement ; une divergence éventuelle est détectée par les diagnostics (§6).
+- **Précision, pas par défaut** : sur un problème raide (chat dissipatif, $\kappa_2 N^2 \gg$ taux lents), $h_0$ donne déjà $\sim 10^{-12}$ ; sur un problème non raide (oscillateur amorti), l'erreur à $h_0$ atteint $2\times10^{-7}$. Le pas par défaut est donc **calibré** : en partant de $h_0$, on estime l'erreur locale par doublement de pas depuis $\rho_0$, $e(h) \approx \lVert\Phi_h\rho_0 - \Phi_{h/2}^2\rho_0\rVert_{\max}/15$ (Richardson, ordre 4), et on divise $h$ par 2 jusqu'à $e(h)\,T/h \le \varepsilon_{\text{cible}}$ (défaut $10^{-9}$). Limite : l'estimation est faite sur $\rho_0$ seulement ; la comparaison à la référence exacte reste le contrôle de vérité (tests).
+- **Positivité** : un état pur a $N-1$ valeurs propres nulles ; l'erreur de RK4 peut les rendre négatives de l'ordre de l'erreur globale, d'où une tolérance des diagnostics ($10^{-8}$) supérieure à $\varepsilon_{\text{cible}}$.
+
+### 8.3 Observables suivies
+
+$\langle O\rangle = \mathrm{Tr}(O\rho)$ pour : $n = a^\dagger a$ ; $\Pi$ ; $Z_L$, $X_L$ (§2, si $\alpha > 0$) ; pureté $\mathrm{Tr}\rho^2$.
+
+### 8.4 État stationnaire
+
+$\rho_\infty$ : vecteur du noyau de $\mathcal L$, obtenu en résolvant $\mathcal L\,\mathrm{vec}\rho = 0$ où une ligne est remplacée par la contrainte $\mathrm{Tr}\rho = 1$.
+
+### 8.5 Solutions analytiques de validation
+
+| Cas | Paramètres | Solution exacte |
+|---|---|---|
+| Oscillateur amorti | $\kappa_1$, $\rho_0 = \lvert\beta\rangle\langle\beta\rvert$ | $\rho(t) = \lvert\beta e^{-\kappa_1 t/2}\rangle\langle\cdot\rvert$, $\langle n\rangle = |\beta|^2 e^{-\kappa_1 t}$, $\langle\Pi\rangle = e^{-2|\beta|^2 e^{-\kappa_1 t}}$ |
+| Bain thermique | $\kappa_1, n_{th}$ | $\langle n\rangle(t) = n_0 e^{-\kappa_1 t} + n_{th}(1 - e^{-\kappa_1 t})$ |
+| Déphasage pur | $\kappa_\varphi$ | $\rho_{mn}(t) = \rho_{mn}(0)\,e^{-\kappa_\varphi (m-n)^2 t/2}$ |
+| Chat de Kerr commandé | $K, \varepsilon_Z$, sans dissipation | évolution unitaire : pureté 1, $\lvert\langle C_-\rvert\rho(T)\lvert C_-\rangle\rvert$ = fidélité de la §7 |
+| Spectre ↔ dynamique | chat dissipatif | $\langle Z_L\rangle(t) \propto e^{-\Gamma_X t}$ et $\langle\Pi\rangle(t) - \langle\Pi\rangle_\infty \propto e^{-\Gamma_Z t}$ aux temps longs, avec $\Gamma_{X,Z}$ de la §5 |
+
 ---
 
-*Les sections 8 (intégration temporelle), 9 (trajectoires quantiques) et 10 (optimisations) sont ajoutées au début des phases correspondantes.*
+*Les sections 9 (trajectoires quantiques) et 10 (optimisations) seront ajoutées au début des phases correspondantes.*
