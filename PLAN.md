@@ -205,6 +205,13 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
 - Documentation : `docs/modele.md` §10, `docs/benchmarks.md`, figure `figures/08_benchmark_scaling.png` ; `analyse.py` relancé (Γ_X par spectre creux).
 - Tests (21, `tests/test_optim.py`) : accord sparse/exact, spectre creux/dense, état stationnaire creux, nnz ≤ 12N², identité bit à bit séquentiel/parallèle, méthodes invalides refusées, CLI avec `sparse`, `catqubit bench --quick`.
 
+### Phase 7 — terminée
+- `docs/rapport/rapport.tex` → `rapport.pdf` (9 pages, TeX Live + `latexmk`, compilation sans avertissement) : modèle, méthodes, architecture (TikZ), validation, résultats physiques, performances, reproduction, limites.
+- Aucun chiffre recopié à la main dans le rapport : `docs/rapport/valeurs.py` lit `resultats.json` et `benchmarks/results/` et écrit `valeurs.tex` (macros `\val…`).
+- `README.md` finalisé : synthèse des performances, section « Note technique », 154 tests. Le snippet bibliothèque a été exécuté : il plantait avec `n_jobs = 4` sans garde `if __name__ == "__main__"` (mode *spawn*) ; garde ajoutée et contrainte documentée.
+- `LICENSE` (MIT) ajouté ; artefacts LaTeX, `runs/` et `benchmarks/results/` ignorés par Git ; arbre propre.
+- Vérifications finales : 154 tests, `ruff check`, `ruff format --check`, `mypy` sans erreur.
+
 ## 7. Avancement
 
 | Phase | Statut | Commit |
@@ -216,4 +223,4 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
 | 4 — CLI, config, sorties | ✅ 119 tests | voir journal |
 | 5 — Figures, non-régression | ✅ 133 tests | voir journal |
 | 6 — Benchmarks, optimisation | ✅ 154 tests | voir journal |
-| 7 — Documentation, rapport | ☐ | |
+| 7 — Documentation, rapport | ✅ rapport PDF, README final | voir journal |

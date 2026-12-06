@@ -1,0 +1,423 @@
+% Note technique de catqubit. Compilation : latexmk -pdf rapport.tex (depuis docs/rapport/).
+% Les chiffres viennent de valeurs.tex, produit par valeurs.py à partir de resultats.json
+% et de benchmarks/results/ : aucun résultat n'est recopié à la main.
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage[locale=FR,separate-uncertainty=true]{siunitx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage{caption}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\graphicspath{{../../figures/}}
+\input{valeurs.tex}
+
+\newcommand{\ket}[1]{\lvert #1\rangle}
+\newcommand{\bra}[1]{\langle #1\rvert}
+\newcommand{\expect}[1]{\langle #1\rangle}
+\newcommand{\Lv}{\mathcal{L}}
+\newcommand{\code}[1]{\texttt{#1}}
+\DeclareMathOperator{\Tr}{Tr}
+
+\title{\textbf{catqubit} : simulation de qubits de chat dissipatifs\\[2pt]
+\large Modèle, méthodes numériques, validation et performances}
+\author{Note technique du dépôt \code{cat-qubit-simulator} (version 0.2.0)}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\code{catqubit} intègre l'équation maîtresse de Lindblad d'un oscillateur bosonique
+stabilisé en qubit de chat, par quatre solveurs : exponentielle exacte du liouvillien
+(référence), action creuse de l'exponentielle, Runge--Kutta d'ordre~4 et trajectoires
+quantiques Monte-Carlo. Chaque solveur est validé contre une solution analytique ou contre
+la référence exacte : résidus de \valResExact{} (exact) et \valResRKfour{} (RK4) sur
+l'oscillateur amorti, ordre de convergence mesuré \valOrderRKfour{} pour RK4, pente
+\valSlopeMC{} de l'erreur Monte-Carlo en fonction du nombre de trajectoires. Le calcul
+creux reproduit la référence à \valSparseMaxDev{} près pour une mémoire divisée par cent.
+Physiquement, on retrouve la suppression exponentielle des bit-flips
+($\Gamma_X$ divisé par \valBitflipGain{} quand $|\alpha|^2$ passe de 1 à 6) au prix d'une
+croissance linéaire des phase-flips ($\Gamma_Z/2\kappa_1|\alpha|^2 = \valGammaZRatio$).
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Objet et conventions}
+
+Un qubit de chat code l'information dans deux états cohérents $\ket{\pm\alpha}$ d'un
+oscillateur. Un processus dissipatif à deux photons ramène tout état vers la variété
+$\{\ket{\alpha},\ket{-\alpha}\}$ : les bit-flips (transitions $\ket{\alpha}\leftrightarrow\ket{-\alpha}$)
+sont alors exponentiellement supprimés en $|\alpha|^2$, tandis que les phase-flips (changements
+de parité) croissent linéairement. \code{catqubit} quantifie ce compromis et le comportement
+d'une porte $Z$ sur un chat de Kerr.
+
+\paragraph{Conventions.} $\hbar=1$ ; tous les paramètres sont sans dimension, exprimés dans
+l'unité d'une fréquence de référence ($\kappa_2$ pour le chat dissipatif, $K$ pour le chat de
+Kerr). L'espace de Hilbert est tronqué aux $N$ premiers états de Fock ;
+$a\ket n=\sqrt n\ket{n-1}$ et $\Pi=\mathrm{diag}((-1)^n)$. La vectorisation est par colonnes :
+$\mathrm{vec}(A\rho B)=(B^{T}\otimes A)\,\mathrm{vec}\,\rho$. Le document de référence est
+\code{docs/modele.md} ; la présente note en reprend l'essentiel et y ajoute les résultats.
+
+%======================================================================
+\section{Modèle physique}
+
+\subsection{Hamiltonien et équation maîtresse}
+
+Dans le référentiel tournant à la demi-fréquence de pompe (approximation séculaire, bain
+markovien),
+\begin{equation}
+H = -K\,a^{\dagger2}a^2 + K\alpha^2\left(a^{\dagger2}+a^2\right) + \varepsilon_Z\left(a+a^\dagger\right),
+\label{eq:H}
+\end{equation}
+et l'état évolue selon
+\begin{equation}
+\dot\rho=\Lv\rho=-i[H,\rho]+\sum_k\mathcal D[L_k]\rho,\qquad
+\mathcal D[L]\rho=L\rho L^\dagger-\tfrac12\{L^\dagger L,\rho\}.
+\label{eq:lindblad}
+\end{equation}
+Les canaux de dissipation sont résumés au tableau~\ref{tab:canaux}.
+
+\begin{table}[ht]
+\centering
+\caption{Opérateurs de saut du modèle.}
+\label{tab:canaux}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Canal & Opérateur & Effet \\
+\midrule
+Dissipation à deux photons & $L_2=\sqrt{\kappa_2}\,(a^2-\alpha^2)$ & stabilise $\{\ket{\pm\alpha}\}$, $L_2\ket{\pm\alpha}=0$ \\
+Perte d'un photon & $L_1=\sqrt{\kappa_1(1+n_{th})}\,a$ & change la parité : phase-flips \\
+Gain thermique & $L_+=\sqrt{\kappa_1 n_{th}}\,a^\dagger$ & idem, bain à température finie \\
+Déphasage & $L_\varphi=\sqrt{\kappa_\varphi}\,a^\dagger a$ & diffusion de phase, active les bit-flips \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Observables et taux}
+
+On suit $\expect n$, $\expect\Pi$ et les observables logiques $Z_L$ (bit-flip) et $X_L$
+(phase-flip), définies à partir de la base orthonormée exacte
+$\ket{0_L/1_L}=(\ket{C_+}\pm\ket{C_-})/\sqrt2$, $\ket{C_\pm}\propto\ket\alpha\pm\ket{-\alpha}$.
+Pour $\varepsilon_Z=0$, $\Lv$ préserve la parité de $m+n$ dans $\rho_{mn}$ : on le scinde en un
+secteur pair, qui contient l'état stationnaire et dont le plus petit taux non nul est
+$\Gamma_Z$, et un secteur impair dont le plus petit taux est $\Gamma_X$.
+
+\subsection{Domaines de validité}
+
+\begin{itemize}
+\item \textbf{Troncature} : le poids perdu $\varepsilon_N(\alpha)=1-\sum_{n<N}|\langle n|\alpha\rangle|^2$
+doit être négligeable ; il est contrôlé avant le calcul, et la population des deux derniers
+niveaux l'est pendant (erreur \code{TruncationError} sinon).
+\item \textbf{Porte $Z$} : $\varepsilon_Z\ll 4K\alpha^2$ (gap du chat de Kerr), sinon fuite hors du qubit.
+\item \textbf{Lois d'échelle} : $\Gamma_Z\approx 2\kappa_1|\alpha|^2$ pour $\kappa_1\ll\kappa_2$ ;
+$\Gamma_X\propto e^{-2|\alpha|^2}$ seulement asymptotiquement.
+\item \textbf{Markov/RWA} : taux et pilotages petits devant la fréquence du mode (hypothèse du modèle).
+\end{itemize}
+
+%======================================================================
+\section{Méthodes numériques}
+
+\subsection{Référence exacte}
+
+$\mathrm{vec}\,\rho(t_i)=e^{\Lv(t_i-t_{i-1})}\mathrm{vec}\,\rho(t_{i-1})$ avec $\Lv$ dense
+($N^2\times N^2$) et \code{scipy.linalg.expm} (Padé avec mise à l'échelle). Seule source
+d'erreur : l'arrondi. Coût $O(N^6)$ en temps et $O(N^4)$ en mémoire ; c'est la référence de
+validation de tous les autres solveurs.
+
+\subsection{Liouvillien creux}
+
+$\Lv$ n'a que $O(N^2)$ éléments non nuls ($a$, $a^2$ et $a^\dagger a$ sont à bande). Assemblé
+en CSR, il sert à calculer directement $e^{\Lv t}\mathrm{vec}\,\rho_0$ sur la grille par
+l'algorithme d'Al-Mohy et Higham (\code{expm\_multiply}) : on ne forme jamais de matrice
+$N^2\times N^2$ dense.
+
+\subsection{Runge--Kutta d'ordre 4}
+
+Forme matricielle sans assemblage de $\Lv$, coût $O(N^3)$ par évaluation :
+\begin{equation}
+f(\rho)=-i\left(H_{\text{eff}}\rho-\rho H_{\text{eff}}^\dagger\right)+\sum_kL_k\rho L_k^\dagger,
+\qquad H_{\text{eff}}=H-\tfrac i2\sum_kL_k^\dagger L_k .
+\end{equation}
+La trace et l'hermiticité sont conservées à l'arrondi près. La stabilité impose
+$h\rho(\Lv)\le 2{,}78$ ; on majore $\rho(\Lv)\le\Lambda=2\lVert H\rVert_2+2\sum_k\lVert L_k\rVert_2^2$
+et $h_0=2{,}5/\Lambda$ est toujours stable. Le pas par défaut est ensuite \emph{calibré} :
+l'erreur locale est estimée par doublement de pas (extrapolation de Richardson,
+$e(h)\approx\lVert\Phi_h\rho_0-\Phi_{h/2}^2\rho_0\rVert/15$) et $h$ est divisé par deux jusqu'à
+ce que l'erreur globale estimée passe sous la cible ($10^{-9}$ par défaut).
+
+\subsection{Trajectoires quantiques}
+
+$\rho(t)=\mathbb E[\ket{\psi(t)}\bra{\psi(t)}]$ où $\ket\psi$ suit un processus de sauts. On
+utilise la méthode du temps d'attente, sans erreur de pas : tirer $r\sim\mathcal U(0,1)$,
+propager exactement par $e^{-iH_{\text{eff}}\Delta t}$, localiser l'instant où
+$\lVert\tilde\psi\rVert^2=r$ par la méthode de Brent (tolérance $10^{-12}$), puis appliquer le
+saut $L_k$ choisi avec probabilité $\propto\lVert L_k\psi\rVert^2$. Le processus est exact en
+loi : l'écart à l'équation~\eqref{eq:lindblad} est purement statistique, en $M^{-1/2}$ pour
+$M$ trajectoires, et chaque moyenne est accompagnée de son erreur type.
+
+\paragraph{Reproductibilité.} Une graine maître engendre \code{SeedSequence(s).spawn(M)} : la
+trajectoire $i$ a son propre générateur PCG64, indépendant de l'ordre d'exécution. Les
+résultats sont identiques bit à bit quel que soit le nombre de processus.
+
+\subsection{Spectre par itération inverse décalée}
+\label{sec:spectre}
+
+La diagonalisation dense des secteurs de parité a un plancher de précision absolu
+$\epsilon\lVert\Lv\rVert\sim10^{-12}$ : elle devient inexacte quand $\Gamma_X\lesssim10^{-9}$.
+On factorise donc le secteur creux (LU) et l'on applique Arnoldi à $(\Lv-\sigma)^{-1}$, avec
+$\sigma=0$ pour le secteur impair, inversible, et $\sigma=-10^{-6}\lVert\Lv\rVert_1$ pour le
+secteur pair qui contient la valeur propre nulle. Pour $|\alpha|^2=6$, le $\Gamma_X$ creux
+($\valGammaXLast$) est stable à $5\times10^{-6}$ près entre $N=40$, $50$ et $60$, alors que la
+diagonalisation dense s'en écarte de $0{,}18\,\%$.
+
+%======================================================================
+\section{Architecture logicielle}
+
+Le calcul est séparé de l'interface (figure~\ref{fig:archi}). Le cœur \code{catqubit.core}
+ne fait aucune entrée-sortie et est typé strictement (\code{mypy --strict}). La configuration
+(YAML, JSON ou TOML) est validée par \code{pydantic} ; le service \code{runner} relie
+configuration et solveurs ; \code{storage} écrit chaque run de façon atomique (dossier
+temporaire puis renommage) avec ses métadonnées : configuration résolue, empreinte, graine,
+versions et commit Git. La CLI renvoie des codes de sortie distincts : 0 succès, 1 erreur
+interne, 2 configuration invalide, 3 échec numérique, 130 interruption.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners,minimum height=8mm,minimum width=26mm,align=center,font=\small},
+  core/.style={box,fill=blue!8}, app/.style={box,fill=green!8}, ui/.style={box,fill=orange!10},
+  arr/.style={-{Stealth[length=2mm]},thick}]
+\node[ui] (cli) {CLI \code{catqubit}};
+\node[ui,right=6mm of cli] (st) {\code{app.py}\\(Streamlit)};
+\node[ui,right=6mm of st] (an) {\code{analyse.py}};
+\node[app,below=8mm of cli] (cfg) {\code{config}\\(pydantic)};
+\node[app,right=6mm of cfg] (run) {\code{runner}};
+\node[app,right=6mm of run] (sto) {\code{storage}, \code{plotting}};
+\node[core,below=8mm of run,minimum width=80mm] (core) {\code{catqubit.core} : opérateurs, états, modèle, liouvillien,\\
+solveurs (\code{exact}, \code{sparse}, \code{rk4}, \code{mcwf}), diagnostics, analyse};
+\draw[arr] (cli) -- (cfg); \draw[arr] (cli) -- (run); \draw[arr] (st) -- (run);
+\draw[arr] (an) -- (sto); \draw[arr] (cfg) -- (run); \draw[arr] (run) -- (core);
+\draw[arr] (sto.south) -- ++(0,-3mm) -| ([xshift=25mm]core.north);
+\end{tikzpicture}
+\caption{Couches de \code{catqubit}. Le cœur ne dépend d'aucune couche supérieure.}
+\label{fig:archi}
+\end{figure}
+
+%======================================================================
+\section{Validation}
+
+\subsection{Cas analytiques}
+
+Sur l'oscillateur amorti ($\rho_0=\ket\beta\bra\beta$, $\beta=2-0{,}5i$, $\kappa_1=1$),
+$\expect n(t)=|\beta|^2e^{-\kappa_1t}$. L'écart maximal est de \valResExact{} pour la
+référence exacte, \valResRKfour{} pour RK4 et \valResMC{} pour le Monte-Carlo : sur un état
+cohérent, chaque trajectoire reste cohérente et son $\expect n$ est déterministe
+(figure~\ref{fig:residus}). La suite de tests (\code{pytest}) vérifie en outre le bain
+thermique, le déphasage pur, la conservation de la trace par $\Lv$, la dynamique unitaire du
+chat de Kerr et l'accord du spectre avec la décroissance des observables.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.8\linewidth]{07_residus_analytiques.png}
+\caption{Résidus des trois solveurs contre la solution analytique de l'oscillateur amorti.}
+\label{fig:residus}
+\end{figure}
+
+\subsection{Convergence}
+
+La figure~\ref{fig:convergence} réunit les trois études de convergence :
+\begin{itemize}
+\item \textbf{pas de temps} : l'erreur de RK4 sur $\rho(T)$, comparée à la référence
+exacte, décroît avec un ordre mesuré de \valOrderRKfour{} ;
+\item \textbf{troncature} : $\expect n(T)$ d'un chat $\alpha=2$ converge
+exponentiellement en $N$ (écart de \valTruncDev{} entre $N=20$ et $N=22$) ;
+\item \textbf{nombre de trajectoires} : l'erreur quadratique moyenne du Monte-Carlo suit la
+prévision du théorème central limite, avec une pente de \valSlopeMC{}.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{05_convergence.png}
+\caption{Convergence en pas de temps (RK4), en troncature $N$ et en nombre de trajectoires.}
+\label{fig:convergence}
+\end{figure}
+
+\subsection{Trajectoires et équation maîtresse}
+
+Pour un chat dissipatif ($\alpha=1$, $\kappa_1=0{,}2$, $\kappa_\varphi=0{,}05$, état initial
+$\ket2$), la moyenne de 400 trajectoires reste dans les barres d'erreur de la solution exacte :
+l'écart réduit maximal est de \valMaxZscore{} sur 101 instants (figure~\ref{fig:traj}).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.85\linewidth]{06_trajectoires_vs_lindblad.png}
+\caption{Parité de quelques trajectoires, leur moyenne ($\pm2\sigma$) et la solution exacte.}
+\label{fig:traj}
+\end{figure}
+
+\subsection{Non-régression}
+
+Huit grandeurs de référence (taux, fidélité, résidus, moyennes Monte-Carlo à graine fixée)
+sont figées dans \code{tests/data/reference.json} et comparées à chaque exécution de la
+suite. Elles ne se régénèrent que par \code{tests/data/make\_reference.py}, après un
+changement voulu des résultats.
+
+%======================================================================
+\section{Résultats physiques}
+
+\subsection{États de chat}
+
+La fonction de Wigner, calculée par récurrence de Laguerre, montre les deux lobes
+gaussiens et les franges d'interférence dont le signe en $0$ donne la parité
+(figure~\ref{fig:wigner}). Sa normalisation est exacte à \valWignerNorm{} près.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{01_wigner_chats.png}
+\caption{Fonctions de Wigner de $\ket{C_+}$ et $\ket{C_-}$ ($\alpha=2$) et de $\ket{C_+}$ ($\alpha=1$).}
+\label{fig:wigner}
+\end{figure}
+
+\subsection{\texorpdfstring{Porte $Z$}{Porte Z} sur un chat de Kerr}
+
+En projection sur $\{\ket{\pm\alpha}\}$, $a+a^\dagger\approx2\alpha Z_L$ : la commande
+$\varepsilon_Z=\pi/(4\alpha T)$ réalise $\ket{C_+}\to\ket{C_-}$. La calibration numérique
+s'accorde avec cette loi à \valZGateMaxDev{} près pour $\alpha\ge2$, avec une fidélité de
+\valZGateFidTwo{}\,\% à $\alpha=2$ (figures~\ref{fig:portez} et~\ref{fig:robustesse}). Aux
+petits $\alpha$, les états $\ket{\pm\alpha}$ se recouvrent et la projection n'est plus valable.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.8\linewidth]{02_calibration_porte_z.png}
+\caption{Commande calibrée et fidélité de la porte $Z$ en fonction de $\alpha$.}
+\label{fig:portez}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.6\linewidth]{03_robustesse_porte_z.png}
+\caption{Fidélité de la porte en fonction de l'erreur relative sur l'amplitude de commande ($\alpha=2$).}
+\label{fig:robustesse}
+\end{figure}
+
+\subsection{Compromis bit-flip / phase-flip}
+
+Pour $\kappa_1/\kappa_2=10^{-2}$, $\Gamma_X$ décroît exponentiellement en $|\alpha|^2$ avec
+une pente effective de \valSlopeGammaX{} (au lieu de $-2$ asymptotiquement : à $\kappa_1$
+fini, la perte d'un photon accélère aussi les bit-flips), tandis que
+$\Gamma_Z/(2\kappa_1|\alpha|^2)\to\valGammaZRatio$ (figure~\ref{fig:bitflip}). Passer de
+$|\alpha|^2=1$ à $6$ divise $\Gamma_X$ par \valBitflipGain{}. Ces taux proviennent du spectre
+creux (section~\ref{sec:spectre}).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.85\linewidth]{04_bitflip_vs_phaseflip.png}
+\caption{Taux de bit-flip $\Gamma_X$ et de phase-flip $\Gamma_Z$ d'un chat dissipatif.}
+\label{fig:bitflip}
+\end{figure}
+
+%======================================================================
+\section{Performances}
+
+\subsection{Protocole}
+
+\code{catqubit bench} mesure, pour $N$ de 8 à 100, le temps médian de trois exécutions, le
+pic d'allocation (\code{tracemalloc}) et l'écart à la référence. Le problème de mesure est le
+chat dissipatif $\alpha=1{,}5$, $\kappa_2=1$, $\kappa_1=0{,}01$, intégré sur $t\in[0,5]$
+(21 instants) ; le Monte-Carlo utilise 100 trajectoires partant de $\ket2$ avec
+$\kappa_1=0{,}2$. Machine : 4 cœurs, OpenBLAS. Chaque méthode est arrêtée à la taille au-delà
+de laquelle elle devient prohibitive.
+
+\subsection{Résultats}
+
+\begin{table}[ht]
+\centering
+\caption{Exposant $p$ du temps de calcul, $t\propto N^p$, ajusté sur les trois plus grands $N$ mesurés.}
+\label{tab:exposants}
+\begin{tabular}{@{}lccl@{}}
+\toprule
+Méthode & $N_{\max}$ & $p$ & Remarque \\
+\midrule
+\code{exact} & 40 & \valExpExact & $O(N^6)$ attendu ; \valTimeExactForty{}\,s, \valMemExactForty{}\,Mo à $N=40$ \\
+\code{sparse} & 100 & \valExpSparse & \valTimeSparseForty{}\,s et \valMemSparseForty{}\,Mo à $N=40$ \\
+\code{rk4} & 60 & \valExpRkfour & $N^3$ par pas $\times$ $N^2$ pas (raideur) \\
+\code{mcwf} & 100 & \valExpMcwf & \valTimeMCEighty{}\,s à $N=80$ \\
+spectre dense & 40 & \valExpSpectrumdense & \valTimeSpecDenseForty{}\,s à $N=40$ \\
+spectre creux & 100 & \valExpSpectrumsparse & \valTimeSpecSparseForty{}\,s à $N=40$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{08_benchmark_scaling.png}
+\caption{Temps de calcul et pic mémoire en fonction de la troncature $N$.}
+\label{fig:scaling}
+\end{figure}
+
+Le tableau~\ref{tab:exposants} et la figure~\ref{fig:scaling} montrent :
+\begin{itemize}
+\item \textbf{solveur creux} : il reproduit la référence à \valSparseMaxDev{} près sur toutes
+les tailles communes et reste utilisable jusqu'à $N=100$ (\valTimeSparseHundred{}\,s), là
+où la référence exacte est limitée à $N\approx40$ par sa mémoire en $N^4$ ;
+\item \textbf{spectre creux} : quasi linéaire en $N^2$ et plus précis que la
+diagonalisation dense (section~\ref{sec:spectre}) ;
+\item \textbf{RK4} : il est explicite, donc limité par la raideur. Son pas suit
+$h\lesssim2{,}8/\rho(\Lv)$ avec $\rho(\Lv)\approx\kappa_2N^2$, et aucune optimisation du coût
+d'une évaluation ne change ce nombre de pas. Pour un problème raide, \code{sparse} est le bon
+choix ;
+\item \textbf{parallélisme Monte-Carlo} : avec 2 et 4 processus, l'accélération vaut
+\valSpeedupTwo{} et \valSpeedupFour{} (2000 trajectoires, $N=16$), avec un résultat
+identique bit à bit au calcul séquentiel. Le démarrage des processus (\emph{spawn}) coûte
+\SIrange{0.5}{0.6}{\second} : le parallélisme n'est utile qu'au-delà de quelques secondes de
+calcul, et le gain reste sous-linéaire sur cette machine à 4 cœurs.
+\end{itemize}
+
+\paragraph{Une leçon de profilage.} La première série de mesures donnait au Monte-Carlo
+des temps erratiques (188\,s à $N=80$, exposant apparent proche de 8). Le processus occupait les quatre cœurs (400\,\% de CPU) pour un calcul séquentiel : les
+threads d'OpenBLAS se disputaient des produits matrice--vecteur trop petits pour les
+amortir. Limiter BLAS à un thread pendant les trajectoires (\code{threadpoolctl}) ramène ce
+calcul à \valTimeMCEighty\,s et l'exposant à \valExpMcwf, et rend l'arithmétique séquentielle identique à celle des processus fils.
+
+%======================================================================
+\section{Reproduire les résultats}
+
+\begin{verbatim}
+pip install -e ".[dev]"                  # installation
+pytest                                   # suite de tests complète
+catqubit run configs/chat_dissipatif_parite.yaml
+python analyse.py                        # figures/ et resultats.json
+catqubit bench -o benchmarks/results     # mesures de performance
+python docs/rapport/valeurs.py           # chiffres du rapport
+cd docs/rapport && latexmk -pdf rapport.tex
+\end{verbatim}
+
+Chaque run enregistre sa configuration résolue, sa graine, les versions des bibliothèques et
+le commit Git dans \code{metadata.json} ; \code{catqubit execute} relance un run à
+l'identique à partir de ce fichier.
+
+%======================================================================
+\section{Limites}
+
+\begin{itemize}
+\item Un seul mode bosonique ; pas de transmon auxiliaire ni de bruit non markovien.
+\item La référence exacte est limitée à $N\approx40$ : au-delà, la validation du solveur
+creux repose sur la convergence en $N$ et sur la cohérence avec le spectre.
+\item La calibration du pas de RK4 estime l'erreur sur $\rho_0$ seulement ; la comparaison à
+la référence reste le contrôle de vérité.
+\item Les mesures de performance dépendent de la machine (4 cœurs, OpenBLAS) ; seuls les
+exposants et les rapports sont transposables.
+\end{itemize}
+
+\end{document}
