@@ -103,10 +103,11 @@ class TimeConfig(_Strict):
 class SolverConfig(_Strict):
     """Choix et réglages du solveur (docs/modele.md §8–9)."""
 
-    method: Literal["exact", "rk4", "mcwf"] = "exact"
+    method: Literal["exact", "sparse", "rk4", "mcwf"] = "exact"
     dt: float | None = Field(None, gt=0)
     target_error: float = Field(1e-9, gt=0)
     n_traj: int = Field(500, ge=2)
+    n_jobs: int = Field(1, ge=1, le=256)  # processus pour mcwf (résultat identique)
     max_memory_gb: float = Field(2.0, gt=0)
 
 
@@ -125,7 +126,8 @@ class OutputConfig(_Strict):
 class AnalysisConfig(_Strict):
     fit_rates: bool = True
     spectrum: bool = True  # taux spectraux Γ_X, Γ_Z si ε_Z = 0 et N ≤ spectrum_max_N
-    spectrum_max_N: int = Field(40, ge=2)
+    spectrum_method: Literal["dense", "sparse"] = "sparse"
+    spectrum_max_N: int = Field(80, ge=2)
 
 
 class SimulationConfig(_Strict):

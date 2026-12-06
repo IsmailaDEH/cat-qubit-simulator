@@ -331,6 +331,58 @@ def plot(run_dir: Path) -> None:
         click.echo(str(p))
 
 
+@main.command()
+@click.option("--quick", is_flag=True, help="Petites tailles seulement (~30 s).")
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=Path("benchmarks/results"),
+    show_default=True,
+)
+@click.option(
+    "--profile",
+    "profile_method",
+    type=click.Choice(["exact", "sparse", "rk4", "mcwf"]),
+    help="Profil cProfile.",
+)
+@click.option("--no-parallel", is_flag=True, help="Ne mesure pas l'accélération du Monte-Carlo parallèle.")
+@handle_errors
+def bench(quick: bool, output: Path, profile_method: str | None, no_parallel: bool) -> None:
+    """Mesure temps, mémoire et scaling en N de chaque solveur ; écrit CSV, JSON et figure."""
+    import pandas as pd
+
+    from . import benchmark
+    from .plotting import fig_scaling, save_figure
+    from .storage import write_json
+
+    Ns = [8, 12, 16, 20, 25, 30] if quick else [8, 12, 16, 20, 25, 30, 35, 40, 50, 60, 80, 100]
+    output.mkdir(parents=True, exist_ok=True)
+    click.echo(f"Scaling N = {Ns} …", err=True)
+    rows = benchmark.scaling(Ns, n_traj=50 if quick else 100, repeat=1 if quick else 3)
+    table = pd.DataFrame(rows)
+    table.to_csv(output / "scaling.csv", index=False)
+    result: dict[str, Any] = {"exponents": benchmark.fitted_exponents(rows), "quick": quick}
+    if not no_parallel:
+        click.echo("Monte-Carlo parallèle …", err=True)
+        result["parallel"] = benchmark.parallel_speedup(n_traj=400 if quick else 2000)
+    if profile_method:
+        text = benchmark.profile(profile_method, 20 if quick else 35)
+        (output / f"profile_{profile_method}.txt").write_text(text, encoding="utf-8")
+    write_json(output / "summary.json", result)
+    save_figure(fig_scaling(table), output / "scaling.png")
+    click.echo(table.to_string(index=False, float_format=lambda x: f"{x:.3g}"))
+    click.echo(
+        "Exposants (temps ∝ N^p) : " + ", ".join(f"{k} {v:.2f}" for k, v in result["exponents"].items())
+    )
+    for r in result.get("parallel", []):
+        click.echo(
+            f"n_jobs={r['n_jobs']} : {r['time_s']:.2f} s, ×{r['speedup']:.2f}, "
+            f"identique={r['identical_to_sequential']}"
+        )
+    click.echo(str(output.resolve()))
+
+
 @main.command(name="list")
 @click.argument("root", type=click.Path(file_okay=False, path_type=Path), default=Path("runs"))
 @handle_errors

@@ -159,6 +159,28 @@ La seule approximation est la précision de Brent sur $\tau$ : le processus est 
 
 **Validation.** (i) Moyenne = référence exacte : écarts réduits $\lvert\overline O - O_{\text{ex}}\rvert/(\hat\sigma/\sqrt M) < 4{,}5$ en tout instant ; (ii) pente de l'erreur RMS en fonction de $M$ égale à $-1/2$ ; (iii) norme de chaque état = 1 ; (iv) même graine ⇒ mêmes résultats ; (v) comptage moyen de sauts et loi exponentielle (test de Kolmogorov–Smirnov).
 
----
+## 10. Optimisations (phase 6)
 
-*La section 10 (optimisations) sera ajoutée au début de la phase 6.*
+Toute version optimisée est validée contre la référence de la même grandeur (tests `tests/test_optim.py`) ; les mesures sont produites par `catqubit bench`.
+
+### 10.1 Liouvillien creux et action de l'exponentielle (`solver = "sparse"`)
+
+$\mathcal L$ n'a que $O(N^2)$ éléments non nuls (les opérateurs $a$, $a^2$, $a^\dagger a$ sont à bande) contre $N^4$ pour sa forme dense. On l'assemble en format CSR (`scipy.sparse.kron`) et l'on calcule directement $e^{\mathcal L t}\mathrm{vec}\rho_0$ sur la grille de sortie par `scipy.sparse.linalg.expm_multiply` (algorithme d'Al-Mohy et Higham : série de Taylor tronquée avec mise à l'échelle, choix des paramètres garantissant la précision double). On ne forme jamais le propagateur dense : mémoire $O(N^2)$ au lieu de $O(N^4)$, coût $O(\mathrm{nnz}(\mathcal L)\cdot\lVert\mathcal L\rVert t)$ au lieu de $O(N^6)$. Erreur attendue : $\sim 10^{-13}$ relativement à la référence, sans erreur de pas contrôlée par l'utilisateur.
+
+### 10.2 Spectre par itération inverse décalée
+
+Les taux $\Gamma_X$, $\Gamma_Z$ sont les valeurs propres de plus petit module des secteurs de parité. Au lieu de la diagonalisation dense complète ($O(N^6)$, et précision absolue limitée à $\varepsilon\lVert\mathcal L\rVert \sim 10^{-12}$, ce qui rend $\Gamma_X \lesssim 10^{-9}$ imprécis, cf. phase 1), on factorise $\mathcal L_{\text{secteur}}$ creux (LU de SuperLU) et l'on applique Arnoldi à $\mathcal L^{-1}$ (`eigs(..., sigma=0)`), dont les valeurs propres dominantes sont les $1/\lambda$ des plus petites. La précision relative sur $\lambda$ est alors de l'ordre de $\varepsilon\,\kappa(\text{vecteur propre})$, et non plus $\varepsilon\lVert\mathcal L\rVert/|\lambda|$. Le secteur pair contient la valeur propre 0 exacte : on prend $\sigma = -10^{-6}\lVert\mathcal L\rVert_1$ (conditionnement $\sim 10^6$ ; un décalage plus petit, $10^{-11}$, dégradait $\Gamma_Z$ à $10^{-7}$ près, mesuré) et l'on écarte la valeur propre de module $< 10^{-12}\lVert\mathcal L\rVert_1$. Le secteur impair est inversible : $\sigma = 0$.
+
+**Mesure (phase 6).** Pour $|\alpha|^2 = 6$, $\kappa_1/\kappa_2 = 10^{-2}$ : $\Gamma_Z$ identique au dense à $10^{-11}$ ; $\Gamma_X$ creux $= 6{,}9744\times10^{-10}$, stable à $5\times10^{-6}$ près entre $N = 40$, $50$, $60$ (résidu $\lVert\mathcal L v - \lambda v\rVert \approx 2\times10^{-14}$), alors que la diagonalisation dense donne $6{,}962\times10^{-10}$ : elle est fausse de $0{,}18\,\%$ à cause de son plancher absolu $\varepsilon\lVert\mathcal L\rVert$.
+
+### 10.3 Trajectoires en parallèle
+
+Les trajectoires sont indépendantes : elles sont réparties en lots sur `n_jobs` processus (`concurrent.futures`, contexte *spawn*, sans état partagé). Chaque trajectoire garde son générateur `SeedSequence(seed).spawn(M)[i]` (§9), donc le résultat est **identique bit à bit** au calcul séquentiel, quel que soit `n_jobs`.
+
+**BLAS mono-thread.** Une trajectoire ne manipule que des matrices $N\times N$ et des vecteurs : trop petits pour qu'OpenBLAS amortisse ses threads. Le calcul séquentiel est donc exécuté sous `threadpoolctl.threadpool_limits(1)`, et les processus fils démarrent avec `OPENBLAS_NUM_THREADS=1` (et équivalents). Mesuré à $N = 80$ (100 trajectoires, 4 cœurs) : 188 s avec les threads BLAS par défaut, 6 s en mono-thread. L'arithmétique est ainsi la même en séquentiel et en parallèle, ce qui garantit l'identité bit à bit.
+
+### 10.4 Ce qui n'est pas optimisé, et pourquoi
+
+RK4 est explicite : son pas est borné par la stabilité, $h \lesssim 2{,}8/\rho(\mathcal L)$ avec $\rho(\mathcal L) \approx \kappa_2 N^2$ pour la dissipation à deux photons. Le nombre de pas croît donc en $N^2 t$ quel que soit le coût d'une évaluation. Pour un problème raide, le bon outil est `sparse` (§10.1), qui n'a pas de condition de stabilité. RK4 reste le solveur de référence d'ordre connu et le seul sans assemblage du liouvillien.
+
+

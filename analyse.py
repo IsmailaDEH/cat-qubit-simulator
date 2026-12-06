@@ -101,6 +101,8 @@ def main() -> None:
         "pente_ln_GammaX_vs_nbar(nbar>=2)": lt["slope_ln_GammaX"],
         "Gamma_Z_sur_2kappa1_nbar(nbar=6)": lt["GammaZ_over_2k1nbar_last"],
         "gain_bitflip_nbar_1_a_6": float(lt["Gamma_X"][1] / lt["Gamma_X"][-1]),
+        "methode_spectre": "creux (shift-invert)",
+        "ecart_relatif_GammaX_dense_vs_creux": lt["GammaX_rel_dev_dense"].tolist(),
     }
 
     print("4. Convergence des solveurs")

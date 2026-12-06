@@ -7,12 +7,15 @@ exact en loi ; l'écart à l'équation de Lindblad est purement statistique.
 
 from __future__ import annotations
 
+import itertools
+import os
 import time
 from dataclasses import dataclass, field
 
 import numpy as np
 import scipy.linalg as la
 from scipy.optimize import brentq
+from threadpoolctl import threadpool_limits
 
 from ..._types import CArray, FArray
 from ...errors import ConfigError, NumericalInstabilityError, TruncationError
@@ -23,6 +26,7 @@ from .base import Solution, Tolerances, validate_times
 
 BRENT_XTOL = 1e-12
 TAIL_KEY = "_tail"
+_BLAS_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
 
 
 @dataclass
@@ -168,6 +172,56 @@ def spawn_generators(seed: int | None, n_traj: int) -> list[np.random.Generator]
     return [np.random.Generator(np.random.PCG64(s)) for s in np.random.SeedSequence(seed).spawn(n_traj)]
 
 
+_Chunk = tuple[FArray, list[list[float]], list[list[int]]]
+
+
+def _run_chunk(prob: _Problem, seqs: list[np.random.SeedSequence]) -> _Chunk:
+    """Exécute un lot de trajectoires (fonction de niveau module : sérialisable pour les processus)."""
+    data = np.empty((len(seqs), prob.times.size, len(prob.obs_ops)))
+    jts: list[list[float]] = []
+    jks: list[list[int]] = []
+    for i, sq in enumerate(seqs):
+        data[i], jt, jk = run_trajectory(prob, np.random.Generator(np.random.PCG64(sq)))
+        jts.append(jt)
+        jks.append(jk)
+    return data, jts, jks
+
+
+def _run_all(prob: _Problem, seed: int | None, n_traj: int, n_jobs: int) -> _Chunk:
+    """Toutes les trajectoires, en séquentiel ou réparties sur ``n_jobs`` processus (§10.3).
+
+    La trajectoire i utilise toujours SeedSequence(seed).spawn(n_traj)[i] : le résultat
+    est identique bit à bit quel que soit ``n_jobs``.
+    """
+    seqs = np.random.SeedSequence(seed).spawn(n_traj)
+    if n_jobs <= 1 or n_traj < 2 * n_jobs:
+        # BLAS mono-thread aussi en séquentiel : les produits N × N sont trop petits pour
+        # amortir les threads (mesuré à N = 80 : 188 s multi-thread contre 6,3 s), et
+        # l'arithmétique est alors celle des processus fils.
+        with threadpool_limits(limits=1, user_api="blas"):
+            return _run_chunk(prob, seqs)
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor
+
+    bounds = np.linspace(0, n_traj, n_jobs + 1).round().astype(int)
+    chunks = [seqs[a:b] for a, b in itertools.pairwise(bounds) if b > a]
+    # BLAS mono-thread dans les processus fils (hérité de l'environnement au démarrage) :
+    # sans cela, n_jobs × n_cœurs threads OpenBLAS se disputent les cœurs (mesuré : blocage).
+    saved = {k: os.environ.get(k) for k in _BLAS_VARS}
+    os.environ.update(dict.fromkeys(_BLAS_VARS, "1"))
+    try:
+        with ProcessPoolExecutor(max_workers=n_jobs, mp_context=mp.get_context("spawn")) as ex:
+            parts = list(ex.map(_run_chunk, [prob] * len(chunks), chunks))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    data = np.concatenate([p[0] for p in parts])
+    return data, [j for p in parts for j in p[1]], [k for p in parts for k in p[2]]
+
+
 def solve_mcwf(
     spec: SystemSpec,
     rho0: CArray,
@@ -177,30 +231,29 @@ def solve_mcwf(
     seed: int | None = 0,
     store_samples: bool = False,
     tol: Tolerances | None = None,
+    n_jobs: int = 1,
 ) -> MCSolution:
     """Moyenne de ``n_traj`` trajectoires quantiques (graine maître ``seed``).
 
     Observables : celles de :func:`standard_observables` (n, Π, Z_L, X_L). La pureté
     Tr ρ² n'est pas une moyenne d'observable sur les trajectoires (chacune est
-    pure) : elle n'est pas estimée ici.
+    pure) : elle n'est pas estimée ici. ``n_jobs`` > 1 répartit les trajectoires sur
+    plusieurs processus sans changer le résultat (§10.3).
     """
     if not isinstance(n_traj, (int, np.integer)) or n_traj < 2:
         raise ConfigError(f"n_traj doit être un entier ≥ 2 (reçu {n_traj!r}).")
     tol = tol or Tolerances()
     t = validate_times(times)
     prob = build_problem(spec, rho0, t, tol)
+    if not isinstance(n_jobs, (int, np.integer)) or n_jobs < 1:
+        raise ConfigError(f"n_jobs doit être un entier ≥ 1 (reçu {n_jobs!r}).")
     t_start = time.perf_counter()
-    data = np.empty((n_traj, t.size, len(prob.obs_names)))
+    data, jts, jks = _run_all(prob, seed, n_traj, int(n_jobs))
     n_ch = len(prob.c_ops)
     counts = np.zeros((n_traj, n_ch), dtype=int)
-    jts: list[list[float]] = []
-    jks: list[list[int]] = []
-    for i, rng in enumerate(spawn_generators(seed, n_traj)):
-        data[i], jt, jk = run_trajectory(prob, rng)
-        if n_ch:
+    if n_ch:
+        for i, jk in enumerate(jks):
             counts[i] = np.bincount(jk, minlength=n_ch)
-        jts.append(jt)
-        jks.append(jk)
     sol = assemble(spec, prob, data, counts, jts, jks, seed, store_samples, time.perf_counter() - t_start)
     check_tail(sol, tol)
     return sol

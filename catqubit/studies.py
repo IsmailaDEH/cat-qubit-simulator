@@ -58,9 +58,14 @@ def z_gate_study(alphas: np.ndarray | None = None, N: int = 40) -> dict[str, Any
 
 
 def lifetimes_study(nbar: np.ndarray | None = None, kappa1: float = 1e-2) -> dict[str, Any]:
-    """Γ_X et Γ_Z d'un chat dissipatif en fonction de |α|² (spectre du liouvillien)."""
+    """Γ_X et Γ_Z d'un chat dissipatif en fonction de |α|² (spectre creux, §10.2).
+
+    Le spectre dense est aussi calculé : l'écart relatif sur Γ_X montre son plancher
+    de précision absolu (~10⁻¹²) quand Γ_X devient petit.
+    """
     nbar = np.arange(0.5, 6.01, 0.5) if nbar is None else nbar
-    rates = np.array([cat_lifetimes(float(np.sqrt(x)), kappa1=kappa1) for x in nbar])
+    rates = np.array([cat_lifetimes(float(np.sqrt(x)), kappa1=kappa1, method="sparse") for x in nbar])
+    dense = np.array([cat_lifetimes(float(np.sqrt(x)), kappa1=kappa1, method="dense") for x in nbar])
     gx, gz = rates[:, 0], rates[:, 1]
     mask = nbar >= 2
     return {
@@ -68,6 +73,7 @@ def lifetimes_study(nbar: np.ndarray | None = None, kappa1: float = 1e-2) -> dic
         "kappa1": kappa1,
         "Gamma_X": gx,
         "Gamma_Z": gz,
+        "GammaX_rel_dev_dense": np.abs(dense[:, 0] / gx - 1),
         "slope_ln_GammaX": float(np.polyfit(nbar[mask], np.log(gx[mask]), 1)[0]),
         "GammaZ_over_2k1nbar_last": float(gz[-1] / (2 * kappa1 * nbar[-1])),
     }

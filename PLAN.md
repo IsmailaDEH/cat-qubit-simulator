@@ -195,6 +195,16 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
 - Non-régression : `tests/data/reference.json`, régénérable par `tests/data/make_reference.py` uniquement après un changement voulu des résultats.
 - Tests (14) : non-régression (8 grandeurs), figures produites selon le type de run, commande `plot`, figure de balayage, application Streamlit (`AppTest`).
 
+### Phase 6 — terminée
+- **Solveur `sparse`** (§10.1) : liouvillien CSR + `expm_multiply`. Écart à `exact` ≤ 3,3 × 10⁻¹³ (N ≤ 40) ; 1,9 Mo contre 164 Mo à N = 40 ; seul solveur déterministe praticable à N = 100 (41 s).
+- **Spectre creux** (§10.2) : shift-invert sur chaque secteur de parité ; σ = 0 (impair), σ = −10⁻⁶‖ℒ‖₁ (pair, un σ trop petit dégradait Γ_Z à 10⁻⁷). 50 fois plus rapide à N = 40 et plus précis : le Γ_X dense à |α|² = 6 est faux de 0,18 % (plancher ε‖ℒ‖). `lifetimes_study`, `runner` et l'état stationnaire l'utilisent par défaut (`analysis.spectrum_method`).
+- **Monte-Carlo parallèle** (§10.3) : `n_jobs` processus (*spawn*), graines `SeedSequence.spawn` par trajectoire → identique bit à bit. ×1,49 (2 processus), ×1,83 (4) ; coût fixe de démarrage 0,5–0,6 s.
+- **Anomalie diagnostiquée et corrigée** : temps Monte-Carlo erratiques (188 s à N = 80, exposant apparent 7,9). Cause : OpenBLAS multi-thread sur des matrices N × N trop petites (400 % CPU en séquentiel). Correction : `threadpoolctl.threadpool_limits(1)` en séquentiel (nouvelle dépendance), variables BLAS à 1 dans les fils. Après : 6,0 s, exposant 2,73.
+- **Benchmark** : `catqubit bench` (temps médian, pic `tracemalloc`, précision contre la référence, exposants, profil `cProfile`, accélération parallèle) ; exposants mesurés : exact 4,95, sparse 4,26, rk4 4,64, mcwf 2,73, spectre dense 3,95, spectre creux 1,22. Profil de `exact` : 84 % dans `expm`.
+- RK4 non optimisé, volontairement : explicite, donc limité par la raideur (nombre de pas ∝ κ₂N²).
+- Documentation : `docs/modele.md` §10, `docs/benchmarks.md`, figure `figures/08_benchmark_scaling.png` ; `analyse.py` relancé (Γ_X par spectre creux).
+- Tests (21, `tests/test_optim.py`) : accord sparse/exact, spectre creux/dense, état stationnaire creux, nnz ≤ 12N², identité bit à bit séquentiel/parallèle, méthodes invalides refusées, CLI avec `sparse`, `catqubit bench --quick`.
+
 ## 7. Avancement
 
 | Phase | Statut | Commit |
@@ -205,5 +215,5 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
 | 3 — Monte-Carlo | ✅ 78 tests | voir journal |
 | 4 — CLI, config, sorties | ✅ 119 tests | voir journal |
 | 5 — Figures, non-régression | ✅ 133 tests | voir journal |
-| 6 — Benchmarks, optimisation | ☐ | |
+| 6 — Benchmarks, optimisation | ✅ 154 tests | voir journal |
 | 7 — Documentation, rapport | ☐ | |

@@ -30,6 +30,11 @@ LABELS = {
 }
 
 
+def save_figure(fig: Figure, path: Path) -> Path:
+    """Enregistre et ferme une figure."""
+    return _save(fig, path)
+
+
 def _save(fig: Figure, path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, bbox_inches="tight")
@@ -148,6 +153,20 @@ def fig_sweep(table: pd.DataFrame, param: str) -> Figure:
     axes[1].set(xlabel=param, title="Taux")
     if rate_cols:
         axes[1].legend(fontsize=8)
+    return fig
+
+
+def fig_scaling(table: pd.DataFrame) -> Figure:
+    """Temps et pic mémoire en fonction de N, par méthode (échelles log)."""
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 3.8), constrained_layout=True)
+    for i, (m, sub) in enumerate(table.groupby("method")):
+        sub = sub.sort_values("N")
+        axes[0].loglog(sub["N"], sub["time_s"], "o-", ms=3, color=f"C{i}", label=str(m))
+        if "peak_mb" in sub:
+            axes[1].loglog(sub["N"], sub["peak_mb"], "o-", ms=3, color=f"C{i}", label=str(m))
+    axes[0].set(xlabel="troncature N", ylabel="temps (s)", title="Temps de calcul")
+    axes[1].set(xlabel="troncature N", ylabel="pic mémoire (Mo)", title="Mémoire")
+    axes[0].legend(fontsize=8)
     return fig
 
 

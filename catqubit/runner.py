@@ -21,7 +21,7 @@ from .core.lindblad import spectral_rates, steady_state
 from .core.models import SystemSpec
 from .core.observables import expect_dm
 from .core.operators import parity
-from .core.solvers import Solution, Tolerances, solve_exact, solve_mcwf, solve_rk4
+from .core.solvers import Solution, Tolerances, solve_exact, solve_mcwf, solve_rk4, solve_sparse
 from .core.solvers.mcwf import MCSolution
 from .core.states import initial_state
 from .errors import ConfigError
@@ -45,6 +45,8 @@ def estimate_memory_gb(cfg: SimulationConfig, N: int) -> float:
     c16 = 16.0
     if cfg.solver.method == "exact":
         mem = 6 * (N**2) ** 2 * c16  # ℒ, propagateur et tampons de expm
+    elif cfg.solver.method == "sparse":
+        mem = 40 * N**2 * c16 + cfg.time.n_points * N**2 * c16  # ℒ CSR (~nnz) + vecteurs de sortie
     elif cfg.solver.method == "rk4":
         mem = 12 * N**2 * c16
     else:
@@ -94,6 +96,8 @@ def run_simulation(cfg: SimulationConfig) -> SimulationResult:
     sol: Solution
     if cfg.solver.method == "exact":
         sol = solve_exact(spec, psi0, times, store_states=cfg.output.store_states, tol=tol)
+    elif cfg.solver.method == "sparse":
+        sol = solve_sparse(spec, psi0, times, store_states=cfg.output.store_states, tol=tol)
     elif cfg.solver.method == "rk4":
         sol = solve_rk4(
             spec,
@@ -113,6 +117,7 @@ def run_simulation(cfg: SimulationConfig) -> SimulationResult:
             seed=cfg.seed,
             store_samples=cfg.output.store_samples,
             tol=tol,
+            n_jobs=cfg.solver.n_jobs,
         )
     wall = time.perf_counter() - t0
     summary = summarize(cfg, spec, sol)
@@ -161,7 +166,7 @@ def summarize(cfg: SimulationConfig, spec: SystemSpec, sol: Solution) -> dict[st
     symmetric = spec.eps_z == 0  # ⟨Z_L⟩ → 0 par symétrie a → −a
     spectrum_ok = cfg.analysis.spectrum and symmetric and spec.N <= cfg.analysis.spectrum_max_N
     if spectrum_ok:
-        gx, gz = spectral_rates(spec)
+        gx, gz = spectral_rates(spec, cfg.analysis.spectrum_method)
         rates["Gamma_X_spectral"] = gx
         rates["Gamma_Z_spectral"] = gz
     if spec.kappa1 > 0:
@@ -174,7 +179,7 @@ def summarize(cfg: SimulationConfig, spec: SystemSpec, sol: Solution) -> dict[st
             if fx.rate is None:
                 rates["Gamma_X_fit_note"] = fx.reason
         if spec.kappa1 > 0 and spectrum_ok and abs(sol.expect["parity"][0]) > 0.1:
-            p_inf = expect_dm(parity(spec.N), steady_state(spec))
+            p_inf = expect_dm(parity(spec.N), steady_state(spec, cfg.analysis.spectrum_method))
             fz = fit_decay(sol.times, sol.expect["parity"], p_inf)
             rates["parity_steady_state"] = p_inf
             rates["Gamma_Z_fit"] = fz.rate
