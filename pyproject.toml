@@ -17,9 +17,13 @@ dependencies = [
     "pydantic>=2.5",
     "PyYAML>=6.0",
     "click>=8.1",
+    "pandas>=2.1",
     "pyarrow>=14",
     "h5py>=3.9",
 ]
+
+[project.scripts]
+catqubit = "catqubit.cli:main"
 
 [project.optional-dependencies]
 app = ["streamlit>=1.30"]
@@ -44,7 +48,7 @@ target-version = "py311"
 select = ["E", "F", "W", "I", "B", "UP", "NPY", "SIM", "RUF"]
 # Caractères mathématiques unicode (α, ⟨⟩, ×, −) volontaires dans docstrings et messages ;
 # N, K, L (notations physiques) en majuscules.
-ignore = ["RUF001", "RUF002", "RUF003", "E741", "N802", "N803", "N806"]
+ignore = ["RUF001", "RUF002", "RUF003", "SIM300", "E741", "N802", "N803", "N806"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["B", "SIM"]
@@ -52,6 +56,7 @@ ignore = ["RUF001", "RUF002", "RUF003", "E741", "N802", "N803", "N806"]
 [tool.mypy]
 python_version = "3.12"
 files = ["catqubit"]
+plugins = ["pydantic.mypy"]
 warn_unused_ignores = true
 warn_redundant_casts = true
 disallow_untyped_defs = true
@@ -62,5 +67,5 @@ module = "catqubit.core.*"
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["scipy.*", "h5py.*", "pyarrow.*", "matplotlib.*", "streamlit.*"]
+module = ["scipy.*", "pandas.*", "h5py.*", "pyarrow.*", "matplotlib.*", "streamlit.*"]
 ignore_missing_imports = true

@@ -1,0 +1,18 @@
+# Validation analytique : |β⟩ sous perte d'un photon reste cohérent,
+# ⟨n⟩(t) = |β|² e^{−κ₁ t}, ⟨Π⟩(t) = exp(−2|β|² e^{−κ₁ t})   (docs/modele.md §8.5)
+name: oscillateur_amorti
+seed: 0
+system:
+  N: 30
+  alpha: 0.0          # pas de stabilisation de chat
+  kappa2: 0.0
+  kappa1: 1.0
+initial_state:
+  kind: coherent
+  amplitude: [2.0, -0.5]
+time:
+  t_final: 4.0
+  n_points: 81
+solver:
+  method: rk4
+  target_error: 1.0e-10

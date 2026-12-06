@@ -1,0 +1,18 @@
+# Porte Z sur un chat de Kerr : ε_Z = π/(4 α T) avec α = 2, T = 1 → |C+⟩ → |C−⟩ (§7).
+name: porte_z_kerr
+seed: 0
+system:
+  N: 30
+  alpha: 2.0
+  K: 1.0
+  kappa2: 0.0
+  eps_z: 0.39269908169872414
+initial_state:
+  kind: cat_plus
+time:
+  t_final: 1.0
+  n_points: 51
+solver:
+  method: exact
+output:
+  store_states: true

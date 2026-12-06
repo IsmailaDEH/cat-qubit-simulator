@@ -11,7 +11,7 @@ import scipy.linalg as la
 from scipy.special import gammaln
 
 from .._types import CArray
-from ..errors import ConfigError
+from ..errors import ConfigError, TruncationError
 from .operators import _check_dim
 
 
@@ -38,7 +38,12 @@ def coherent(N: int, alpha: complex) -> CArray:
     n = np.arange(N)
     log_mod = -(abs(alpha) ** 2) / 2 + n * np.log(abs(alpha)) - 0.5 * gammaln(n + 1)
     c = np.exp(log_mod) * np.exp(1j * n * np.angle(alpha))
-    out: CArray = c / la.norm(c)
+    nrm = la.norm(c)
+    if not np.isfinite(nrm) or nrm < 1e-150:
+        raise TruncationError(
+            f"|α| = {abs(alpha):.3g} hors de portée de N = {N} niveaux (poids conservé nul) : augmenter N."
+        )
+    out: CArray = c / nrm
     return out
 
 
@@ -64,3 +69,66 @@ def logical_basis(N: int, alpha: complex) -> tuple[CArray, CArray]:
     """
     cp, cm = cat(N, alpha, +1), cat(N, alpha, -1)
     return (cp + cm) / np.sqrt(2.0), (cp - cm) / np.sqrt(2.0)
+
+
+def thermal_dm(N: int, nbar: float) -> CArray:
+    """État thermique tronqué, p_n ∝ n̄ⁿ / (1 + n̄)^{n+1}, renormalisé sur N niveaux."""
+    _check_dim(N)
+    if nbar < 0:
+        raise ConfigError(f"n̄ doit être ≥ 0 (reçu {nbar}).")
+    if nbar == 0:
+        return ket2dm(fock(N, 0))
+    n = np.arange(N)
+    p = (nbar / (1 + nbar)) ** n
+    return np.diag(p / p.sum()).astype(complex)
+
+
+INITIAL_STATE_KINDS = (
+    "vacuum",
+    "fock",
+    "coherent",
+    "cat_plus",
+    "cat_minus",
+    "logical_0",
+    "logical_1",
+    "thermal",
+)
+
+
+def initial_state(
+    kind: str,
+    N: int,
+    alpha: float,
+    *,
+    amplitude: complex | None = None,
+    n: int | None = None,
+    nbar: float | None = None,
+) -> CArray:
+    """Construit l'état initial nommé ``kind`` (vecteur, ou matrice pour ``thermal``).
+
+    ``coherent`` utilise ``amplitude`` (défaut : α du système) ; ``fock`` utilise ``n`` ;
+    ``thermal`` utilise ``nbar`` ; les états de chat utilisent α du système.
+    """
+    if kind == "vacuum":
+        return fock(N, 0)
+    if kind == "fock":
+        if n is None:
+            raise ConfigError("L'état 'fock' exige le paramètre n.")
+        return fock(N, n)
+    if kind == "coherent":
+        return coherent(N, alpha if amplitude is None else amplitude)
+    if kind == "thermal":
+        if nbar is None:
+            raise ConfigError("L'état 'thermal' exige le paramètre nbar.")
+        return thermal_dm(N, nbar)
+    if kind in ("cat_plus", "cat_minus", "logical_0", "logical_1") and alpha <= 0:
+        raise ConfigError(f"L'état '{kind}' exige α > 0.")
+    if kind == "cat_plus":
+        return cat(N, alpha, +1)
+    if kind == "cat_minus":
+        return cat(N, alpha, -1)
+    if kind == "logical_0":
+        return logical_basis(N, alpha)[0]
+    if kind == "logical_1":
+        return logical_basis(N, alpha)[1]
+    raise ConfigError(f"État initial inconnu '{kind}' ; choix : {', '.join(INITIAL_STATE_KINDS)}.")

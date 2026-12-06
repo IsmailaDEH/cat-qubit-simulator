@@ -1,0 +1,25 @@
+# Trajectoires quantiques d'un chat dissipatif avec perte et déphasage (§9).
+name = "trajectoires_chat"
+seed = 2026
+
+[system]
+N = 16
+alpha = 1.0
+kappa2 = 1.0
+kappa1 = 0.2
+kappa_phi = 0.05
+
+[initial_state]
+kind = "fock"
+n = 2
+
+[time]
+t_final = 5.0
+n_points = 51
+
+[solver]
+method = "mcwf"
+n_traj = 400
+
+[output]
+store_samples = true

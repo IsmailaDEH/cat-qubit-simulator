@@ -1,0 +1,17 @@
+# Chat dissipatif préparé dans |0_L⟩ ≈ |+α⟩ : ⟨Z_L⟩ décroît au taux de bit-flip Γ_X,
+# comparé au spectre du liouvillien (docs/modele.md §5).
+name: chat_dissipatif_bitflip
+seed: 0
+system:
+  N: auto
+  alpha: 1.2
+  kappa2: 1.0
+  kappa1: 0.05
+  kappa_phi: 0.01
+initial_state:
+  kind: logical_0
+time:
+  t_final: 60.0
+  n_points: 121
+solver:
+  method: exact

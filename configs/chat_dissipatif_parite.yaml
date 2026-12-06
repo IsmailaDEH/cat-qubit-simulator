@@ -1,0 +1,15 @@
+# Phase-flips : |C+⟩ perd sa parité au taux Γ_Z ≈ 2 κ₁ |α|² (docs/modele.md §5).
+name: chat_dissipatif_parite
+seed: 0
+system:
+  N: auto
+  alpha: 1.5
+  kappa2: 1.0
+  kappa1: 0.02
+initial_state:
+  kind: cat_plus
+time:
+  t_final: 30.0
+  n_points: 121
+solver:
+  method: rk4

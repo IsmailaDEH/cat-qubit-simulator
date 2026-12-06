@@ -168,6 +168,21 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
   - troncature détectée ; entrées invalides.
 - Limite documentée : la pureté Tr ρ² n'est pas estimée par ce solveur, car elle n'est pas linéaire en ρ.
 
+### Phase 4 — terminée
+- `config.py` : schéma pydantic strict (clés inconnues refusées, bornes, cohérence entre options), `N: auto`, formats YAML/JSON/TOML, surcharges `--set cle=valeur`, empreinte SHA-256 de la configuration résolue.
+- `runner.py` (service d'exécution sans E/S) : choix du solveur, garde-fou mémoire (`solver.max_memory_gb`), synthèse (valeurs finales, diagnostics, Γ ajustés, spectraux et théoriques, sauts moyens).
+- `storage.py` (nommé ainsi plutôt que `io.py` pour ne pas masquer le module standard) :
+  - le dossier de run est écrit sous un nom temporaire puis renommé ; `--force` ne remplace qu'un dossier créé par catqubit ;
+  - fichiers : Parquet ou CSV (séries, sauts), HDF5 (ρ(t), échantillons), JSON (synthèse, métadonnées : versions, plateforme, commit git, graine, commande) ;
+  - relecture avec détection des runs corrompus.
+- `logs.py` : console sur stderr (`-v`, `-vv`, `-q`), journal JSON lines `run.log`.
+- `cli.py` : `validate`, `run`, `sweep` (produit cartésien, tous les points validés avant tout calcul), `show`, `list`. Codes de sortie : 0, 1, 2, 3 et 130 (interruption, sans résidu). Commande `catqubit` et `python -m catqubit`.
+- `configs/` : 5 exemples (oscillateur amorti, bit-flip, parité, porte Z, trajectoires en TOML).
+- Bugs trouvés par les tests et corrigés :
+  - PyYAML lit `1:2` comme le nombre sexagésimal 62 ; le parseur de `--param` le refuse désormais ;
+  - `coherent()` renvoyait des NaN pour |α| ≫ √N ; il lève maintenant `TruncationError`.
+- Tests (41) : configuration (erreurs localisées, formats, exemples fournis), codes de sortie, contenu des sorties, écrasement et garde-fou, échec numérique sans résidu, interruption, erreur inattendue, reproductibilité par graine, HDF5, `show`, `list`, `sweep`, séparation des couches.
+
 ## 7. Avancement
 
 | Phase | Statut | Commit |
@@ -176,7 +191,7 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
 | 1 — Socle | ✅ 41 tests, ruff, mypy (strict sur `core/`) | voir journal |
 | 2 — Intégration de référence | ✅ 65 tests | voir journal |
 | 3 — Monte-Carlo | ✅ 78 tests | voir journal |
-| 4 — CLI, config, sorties | ☐ | |
+| 4 — CLI, config, sorties | ✅ 119 tests | voir journal |
 | 5 — Figures, non-régression | ☐ | |
 | 6 — Benchmarks, optimisation | ☐ | |
 | 7 — Documentation, rapport | ☐ | |
