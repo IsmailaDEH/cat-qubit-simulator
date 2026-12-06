@@ -134,6 +134,31 @@ $\rho_\infty$ : vecteur du noyau de $\mathcal L$, obtenu en résolvant $\mathcal
 | Chat de Kerr commandé | $K, \varepsilon_Z$, sans dissipation | évolution unitaire : pureté 1, $\lvert\langle C_-\rvert\rho(T)\lvert C_-\rangle\rvert$ = fidélité de la §7 |
 | Spectre ↔ dynamique | chat dissipatif | $\langle Z_L\rangle(t) \propto e^{-\Gamma_X t}$ et $\langle\Pi\rangle(t) - \langle\Pi\rangle_\infty \propto e^{-\Gamma_Z t}$ aux temps longs, avec $\Gamma_{X,Z}$ de la §5 |
 
+## 9. Trajectoires quantiques Monte-Carlo (`solver = "mcwf"`)
+
+**Principe (dépliement en sauts).** L'équation de Lindblad est la moyenne d'un processus stochastique sur des états purs $\lvert\psi(t)\rangle$ : $\rho(t) = \mathbb E\big[\lvert\psi(t)\rangle\langle\psi(t)\rvert\big]$. Entre deux sauts, l'état non normalisé évolue sous le hamiltonien effectif non hermitien
+$$i\,\frac{d}{dt}\lvert\tilde\psi\rangle = H_{\text{eff}}\lvert\tilde\psi\rangle,\qquad H_{\text{eff}} = H - \tfrac i2\sum_k L_k^\dagger L_k,$$
+dont la norme décroît : $\frac{d}{dt}\lVert\tilde\psi\rVert^2 = -\sum_k \lVert L_k\tilde\psi\rVert^2 \le 0$.
+
+**Algorithme (méthode du temps d'attente, sans erreur de pas de temps).**
+1. Tirer $r \sim \mathcal U(0,1)$.
+2. Propager $\lvert\tilde\psi\rangle$ exactement par $e^{-iH_{\text{eff}}\Delta t}$ d'un instant de sortie au suivant (propagateur calculé une fois si la grille est uniforme).
+3. Si $\lVert\tilde\psi\rVert^2$ passe sous $r$ dans l'intervalle, localiser l'instant de saut $\tau$ par la méthode de Brent sur $s \mapsto \lVert e^{-iH_{\text{eff}}s}\tilde\psi\rVert^2 - r$ (fonction monotone, donc racine unique ; tolérance $10^{-12}$).
+4. Au saut, choisir le canal $k$ avec probabilité $p_k = \lVert L_k\psi\rVert^2/\sum_j\lVert L_j\psi\rVert^2$, appliquer $\psi \leftarrow L_k\psi/\lVert L_k\psi\rVert$, retirer $r$ et reprendre en 2 depuis $\tau$.
+5. Aux instants de sortie, mesurer $\langle O\rangle_\psi$ sur l'état normalisé.
+
+La seule approximation est la précision de Brent sur $\tau$ : le processus est **exact en loi** et l'écart à Lindblad est purement statistique.
+
+**État initial mixte.** Si $\rho_0 = \sum_j p_j\lvert\phi_j\rangle\langle\phi_j\rvert$ (diagonalisation), chaque trajectoire part de $\lvert\phi_j\rangle$ tiré avec probabilité $p_j$.
+
+**Estimateurs.** Pour $M$ trajectoires : $\overline{O}(t) = \frac1M\sum_i \langle O\rangle_{\psi_i(t)}$, erreur type $\hat\sigma(t)/\sqrt M$ (écart type empirique). Par le TCL, $\lvert\overline O - \mathrm{Tr}(O\rho)\rvert = O(M^{-1/2})$. La pureté $\mathrm{Tr}\rho^2$ n'est pas linéaire en $\rho$ : elle n'est pas estimée par ce solveur.
+
+**Comptage de sauts.** Le nombre moyen de sauts du canal $k$ dans $[0,T]$ vaut exactement $\mathbb E[N_k(T)] = \int_0^T \mathrm{Tr}\big(L_k^\dagger L_k\,\rho(t)\big)\,dt$ (pour la perte de photons, $\kappa_1(1+n_{th})\int\langle n\rangle dt$). Pour $\lvert 1\rangle$ sous perte pure, l'instant de l'unique saut suit une loi exponentielle de taux $\kappa_1$.
+
+**Reproductibilité.** Une graine maître $s$ engendre `SeedSequence(s).spawn(M)` : la trajectoire $i$ a son propre générateur PCG64, indépendant de l'ordre d'exécution. Les résultats sont donc identiques bit à bit quel que soit le découpage en lots ou en processus (§10).
+
+**Validation.** (i) Moyenne = référence exacte : écarts réduits $\lvert\overline O - O_{\text{ex}}\rvert/(\hat\sigma/\sqrt M) < 4{,}5$ en tout instant ; (ii) pente de l'erreur RMS en fonction de $M$ égale à $-1/2$ ; (iii) norme de chaque état = 1 ; (iv) même graine ⇒ mêmes résultats ; (v) comptage moyen de sauts et loi exponentielle (test de Kolmogorov–Smirnov).
+
 ---
 
-*Les sections 9 (trajectoires quantiques) et 10 (optimisations) seront ajoutées au début des phases correspondantes.*
+*La section 10 (optimisations) sera ajoutée au début de la phase 6.*

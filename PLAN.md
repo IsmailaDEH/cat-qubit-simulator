@@ -153,6 +153,21 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
 - Tests (24) : oscillateur amorti, bain thermique, déphasage pur, chat de Kerr commandé (= fidélité de la porte Z), taux Γ_X et Γ_Z ajustés sur la dynamique = spectre à 10⁻³, état stationnaire, RK4 vs référence (< 10⁻⁸), **ordre 4 mesuré**, calibration du pas (erreur < 3 × cible), instabilité détectée, troncature détectée en cours d'évolution, entrées invalides.
 - Constat : le pas de stabilité garanti suffit pour les problèmes raides (~10⁻¹²) mais pas pour les problèmes lents (2 × 10⁻⁷) ; d'où la calibration par doublement de pas.
 
+### Phase 3 — terminée
+- `core/solvers/mcwf.py` : trajectoires quantiques par la méthode du temps d'attente. La propagation est exacte (e^{−iH_eff Δt}) et l'instant de saut est localisé par la méthode de Brent : le processus est exact en loi, sans erreur de pas de temps. Les états initiaux mixtes sont échantillonnés sur leur décomposition spectrale. Un générateur PCG64 est attribué par trajectoire (`SeedSequence.spawn`) : la trajectoire i ne dépend pas du nombre total de trajectoires, ce qui permet le découpage en lots ou en processus. Le contrôle de troncature a posteriori porte sur la population moyenne des 2 derniers niveaux.
+- `MCSolution` : moyennes, erreurs types, comptages de sauts par canal, instants et canaux des sauts, échantillons par trajectoire (optionnels).
+- `docs/modele.md` §9.
+- Tests (13) :
+  - accord avec Lindblad (écarts réduits < 4,5) sur 3 cas : chat dissipatif, Kerr commandé avec bain thermique, état initial mixte ;
+  - erreur RMS en M^{−1/2}, pente et amplitude TCL ;
+  - reproductibilité bit à bit et stabilité par préfixe ;
+  - dynamique unitaire sans saut retrouvée à 10⁻¹⁰ ;
+  - nombre moyen de sauts = κ₁∫⟨n⟩dt ;
+  - temps d'attente exponentiel (test de Kolmogorov–Smirnov) ;
+  - norme des trajectoires conservée ;
+  - troncature détectée ; entrées invalides.
+- Limite documentée : la pureté Tr ρ² n'est pas estimée par ce solveur, car elle n'est pas linéaire en ρ.
+
 ## 7. Avancement
 
 | Phase | Statut | Commit |
@@ -160,7 +175,7 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
 | 0 — Plan | ✅ validé | `PLAN.md` |
 | 1 — Socle | ✅ 41 tests, ruff, mypy (strict sur `core/`) | voir journal |
 | 2 — Intégration de référence | ✅ 65 tests | voir journal |
-| 3 — Monte-Carlo | ☐ | |
+| 3 — Monte-Carlo | ✅ 78 tests | voir journal |
 | 4 — CLI, config, sorties | ☐ | |
 | 5 — Figures, non-régression | ☐ | |
 | 6 — Benchmarks, optimisation | ☐ | |
