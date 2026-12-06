@@ -152,12 +152,9 @@ def execute(cfg: SimulationConfig, target: Path, *, force: bool = False, plots: 
 
 
 def _make_plots(run_dir: Path) -> None:
-    import importlib
-    import importlib.util
+    from .plotting import plot_run
 
-    if importlib.util.find_spec("catqubit.plotting") is None:  # figures : phase 5
-        return
-    importlib.import_module("catqubit.plotting").plot_run(run_dir)
+    plot_run(run_dir)
 
 
 # --------------------------------------------------------------------------- #
@@ -259,6 +256,10 @@ def sweep(
         table.to_parquet(tmp / "sweep.parquet", index=False)
         write_json(tmp / "sweep.json", {"parameters": keys, "points": len(grid), "base_config": str(config)})
         write_json(tmp / MARKER, {"kind": "sweep", "catqubit_version": __version__, "argv": sys.argv})
+        if not no_plots:
+            from .plotting import plot_sweep
+
+            plot_sweep(tmp)
     click.echo(str(target.resolve()))
 
 
@@ -310,6 +311,24 @@ def show(run_dir: Path, as_json: bool) -> None:
         click.echo("Sauts moyens par trajectoire :")
         for ch, m in zip(s["jumps"]["channels"], s["jumps"]["mean_per_trajectory"], strict=True):
             click.echo(f"  {ch:<14} {m:.4g}")
+
+
+@main.command()
+@click.argument("run_dir", type=click.Path(file_okay=False, path_type=Path))
+@handle_errors
+def plot(run_dir: Path) -> None:
+    """(Re)génère les figures d'un run ou d'un balayage ; affiche leurs chemins."""
+    from .plotting import plot_run, plot_sweep
+    from .storage import RunDirError, is_run_dir
+
+    if (run_dir / "sweep.parquet").is_file():
+        paths = plot_sweep(run_dir)
+    elif is_run_dir(run_dir):
+        paths = plot_run(run_dir)
+    else:
+        raise RunDirError(f"{run_dir} n'est ni un run ni un balayage catqubit.")
+    for p in paths:
+        click.echo(str(p))
 
 
 @main.command(name="list")

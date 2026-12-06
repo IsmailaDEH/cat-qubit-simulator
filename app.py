@@ -1,23 +1,25 @@
-"""Interface interactive : streamlit run app.py"""
+"""Interface interactive : streamlit run app.py
+
+Client du moteur catqubit : aucun calcul physique ici, uniquement des appels à
+l'API (états, Wigner, porte Z, spectre, service d'exécution des simulations).
+"""
 
 import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
-from catqubit.physics import (
-    calibrate_z_gate,
-    cat,
-    cat_lifetimes,
-    suggested_dimension,
-    wigner,
-    z_gate_theory,
-)
+from catqubit import calibrate_z_gate, cat, cat_lifetimes, suggested_dimension, wigner, z_gate_theory
+from catqubit.config import parse_config
+from catqubit.errors import CatQubitError
+from catqubit.plotting import fig_timeseries
+from catqubit.runner import run_simulation
+from catqubit.storage import timeseries_frame
 
 st.set_page_config(page_title="Simulateur de qubit de chat", layout="wide")
 st.title("🐈 Simulateur de qubit de chat bosonique")
 st.caption(
-    "États chats, fonction de Wigner exacte, porte Z sur un chat de Kerr, "
-    "protection contre les bit-flips d'un chat dissipatif."
+    "États chats, fonction de Wigner exacte, porte Z sur un chat de Kerr, protection contre les "
+    "bit-flips d'un chat dissipatif, dynamique de Lindblad et trajectoires quantiques."
 )
 
 alpha = st.sidebar.slider("Amplitude α", 0.5, 3.0, 2.0, 0.1)
@@ -38,7 +40,13 @@ def _lifetimes(k1, kphi):
     return nb, r
 
 
-tab1, tab2, tab3 = st.tabs(["Fonctions de Wigner", "Porte Z", "Bit-flip vs phase-flip"])
+@st.cache_data
+def _dynamics(cfg_dict):
+    res = run_simulation(parse_config(cfg_dict))
+    return timeseries_frame(res), res.summary
+
+
+tab1, tab2, tab3, tab4 = st.tabs(["Fonctions de Wigner", "Porte Z", "Bit-flip vs phase-flip", "Dynamique"])
 
 with tab1:
     c1, c2, c3 = st.columns(3)
@@ -87,3 +95,33 @@ with tab3:
         "temps de phase-flip ne décroît que comme 1/|α|² : c'est le biais de bruit "
         "exploité par les qubits de chat."
     )
+
+with tab4:
+    st.markdown(
+        "Chat dissipatif (κ₂ = 1) : évolution de l'état initial choisi, même moteur que `catqubit run`."
+    )
+    c1, c2, c3 = st.columns(3)
+    kind = c1.selectbox("État initial", ["logical_0", "cat_plus", "cat_minus", "fock", "vacuum"])
+    method = c2.selectbox("Solveur", ["exact", "rk4", "mcwf"])
+    t_final = c3.slider("Durée", 1.0, 50.0, 10.0, 1.0)
+    d1, d2, d3 = st.columns(3)
+    dk1 = d1.select_slider("κ₁", [0.0, 1e-3, 1e-2, 5e-2, 1e-1], 1e-2)
+    dkphi = d2.select_slider("κ_φ", [0.0, 1e-3, 1e-2, 5e-2], 0.0)
+    n_traj = d3.slider("Trajectoires (mcwf)", 50, 1000, 200, 50)
+    a_dyn = min(alpha, 1.8)  # garde N ≤ 30 pour le solveur exact interactif
+    cfg = {
+        "name": "app",
+        "system": {"alpha": a_dyn, "kappa2": 1.0, "kappa1": dk1, "kappa_phi": dkphi},
+        "initial_state": {"kind": kind, "n": 2 if kind == "fock" else None},
+        "time": {"t_final": t_final, "n_points": 101},
+        "solver": {"method": method, "n_traj": n_traj},
+        "output": {"plots": False},
+    }
+    try:
+        ts, summary = _dynamics(cfg)
+        st.pyplot(fig_timeseries(ts, summary, f"α = {a_dyn}, N = {summary['N']}, {method}"))
+        rates = {k: v for k, v in summary.get("rates", {}).items() if isinstance(v, float)}
+        if rates:
+            st.json(rates)
+    except CatQubitError as exc:
+        st.error(str(exc))

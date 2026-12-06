@@ -183,6 +183,18 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
   - `coherent()` renvoyait des NaN pour |α| ≫ √N ; il lève maintenant `TruncationError`.
 - Tests (41) : configuration (erreurs localisées, formats, exemples fournis), codes de sortie, contenu des sorties, écrasement et garde-fou, échec numérique sans résidu, interruption, erreur inattendue, reproductibilité par graine, HDF5, `show`, `list`, `sweep`, séparation des couches.
 
+### Phase 5 — terminée
+- `plotting.py` :
+  - figures par run : observables (bandes ±2σ en Monte-Carlo), décroissances en échelle log avec les taux ajustés et spectraux, sauts (comptage et instants), Wigner à plusieurs instants ;
+  - figure de balayage ;
+  - commande `catqubit plot RUN|SWEEP`, figures générées aussi par `run` et `sweep` (désactivables).
+- `studies.py` : études numériques en calcul pur (Wigner, porte Z, durées de vie, ordre de RK4, troncature, convergence du Monte-Carlo, trajectoires contre Lindblad, résidus analytiques).
+- `analyse.py` réécrit comme simple client (~22 s) : figures 01 à 07 et `resultats.json`.
+  - Résultats : ordre RK4 = 4,003 ; pente Monte-Carlo = −0,52 ; RMS/TCL ≈ 0,85 ; résidus analytiques 10⁻¹⁴ (exact), 10⁻¹¹ (RK4) ; écart réduit Monte-Carlo max = 1,96.
+- `app.py` réécrit comme client du moteur, avec un 4ᵉ onglet « Dynamique » qui utilise le même service que `catqubit run`.
+- Non-régression : `tests/data/reference.json`, régénérable par `tests/data/make_reference.py` uniquement après un changement voulu des résultats.
+- Tests (14) : non-régression (8 grandeurs), figures produites selon le type de run, commande `plot`, figure de balayage, application Streamlit (`AppTest`).
+
 ## 7. Avancement
 
 | Phase | Statut | Commit |
@@ -192,6 +204,6 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
 | 2 — Intégration de référence | ✅ 65 tests | voir journal |
 | 3 — Monte-Carlo | ✅ 78 tests | voir journal |
 | 4 — CLI, config, sorties | ✅ 119 tests | voir journal |
-| 5 — Figures, non-régression | ☐ | |
+| 5 — Figures, non-régression | ✅ 133 tests | voir journal |
 | 6 — Benchmarks, optimisation | ☐ | |
 | 7 — Documentation, rapport | ☐ | |
