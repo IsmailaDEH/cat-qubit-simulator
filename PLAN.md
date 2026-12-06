@@ -1,0 +1,150 @@
+# PLAN — `catqubit` : moteur de simulation de qubits de chat dissipatifs
+
+> Statut : **Phase 0 — en attente de validation.** Aucun code applicatif ne sera écrit avant validation explicite.
+
+## 0. État des lieux (inspection du 2026-12-06)
+
+| Élément | Constat |
+|---|---|
+| Dépôt cible | `cat-qubit-simulator` (branche `claude/great-johnson-hm26q2`, arbre propre) |
+| Code existant | `catqubit/physics.py` (240 l.) : états cohérents/chats exacts, Wigner (récurrence de Laguerre), chat de Kerr + calibration porte Z, liouvillien dense + spectre par secteur de parité |
+| Interfaces | `app.py` (Streamlit), `analyse.py` (script figures + `resultats.json`, logique et sortie mêlées, chemins relatifs au fichier) |
+| Tests | 16 tests `pytest` (cas analytiques, comparaisons force brute), CI GitHub Actions Python 3.12 |
+| Manques | pas de `pyproject.toml`, pas de typage vérifié ni de linter, pas d'intégration temporelle (seulement spectres), aucune simulation stochastique, pas de config, pas de CLI, pas de graines, pas de logs, sorties non structurées, pas de benchmark |
+| Environnement | Python 3.13, 4 cœurs, 15 Go RAM ; `numpy 2.5`, `pydantic 2`, `PyYAML`, `click`, `pandas`, `mypy`, `pytest` présents ; `scipy`, `matplotlib`, `pyarrow`, `h5py`, `ruff` à installer (PyPI accessible) ; **pas de TeX installé** (apt sans `texlive`) |
+
+Les deux autres dépôts (`Ismaila` : portfolio de 12 projets ; `Ismaila-Physics` : app Streamlit) ne sont pas touchés.
+
+## 1. Objectif
+
+Transformer le dépôt en un **moteur de simulation reproductible** de l'oscillateur bosonique ouvert (qubit de chat), utilisable :
+- comme **bibliothèque Python typée** (`import catqubit`) ;
+- via une **CLI** (`catqubit run config.yaml`, `sweep`, `plot`, `bench`…) ;
+- via l'application Streamlit existante, réécrite comme simple client du moteur.
+
+Physique couverte : équation maîtresse de Lindblad
+$$\dot\rho = -i[H,\rho] + \sum_k \Big(L_k\rho L_k^\dagger - \tfrac12\{L_k^\dagger L_k,\rho\}\Big),$$
+avec $H$ = chat de Kerr ($-K a^{\dagger2}a^2 + \varepsilon_2(a^{\dagger2}+a^2)$) + commande $\varepsilon_Z(a+a^\dagger)$, et $L_2=\sqrt{\kappa_2}(a^2-\alpha^2)$, $L_1=\sqrt{\kappa_1}a$, $L_\varphi=\sqrt{\kappa_\varphi}a^\dagger a$, optionnellement bruit thermique $\sqrt{\kappa_1 n_{th}}\,a^\dagger$.
+
+Trois solveurs, du plus simple (référence) au plus rapide :
+1. **Référence exacte** : $\rho(t)=e^{\mathcal L t}\rho_0$ (exponentielle du liouvillien dense, petits $N$).
+2. **Intégrateur RK4 à pas fixe** sur $\rho$ (contrôle d'ordre de convergence).
+3. **Trajectoires quantiques Monte-Carlo** (dépliement en sauts, graines contrôlées) : moyenne $\to$ Lindblad en $1/\sqrt{N_{traj}}$, statistiques de sauts (comptage de photons perdus, temps de bit-flip).
+
+Puis optimisation (liouvillien creux + `expm_multiply`, réduction par secteur de parité, trajectoires vectorisées / multiprocessus), toujours comparée à la référence.
+
+## 2. Architecture cible
+
+```
+cat-qubit-simulator/
+├── pyproject.toml            # paquet installable, dépendances, ruff, mypy, pytest
+├── catqubit/
+│   ├── __init__.py           # API publique (rétro-compatible avec l'actuelle)
+│   ├── core/                 # DOMAINE — pur calcul, aucune E/S
+│   │   ├── operators.py      # a, a†, parité, troncature
+│   │   ├── states.py         # cohérents, chats, |±α⟩, base logique
+│   │   ├── wigner.py         # Wigner exacte + référence force brute
+│   │   ├── models.py         # Hamiltoniens et opérateurs de saut (dataclasses figées)
+│   │   ├── lindblad.py       # liouvillien dense/creux, spectre par secteur
+│   │   ├── solvers/
+│   │   │   ├── exact.py      # e^{Lt} (référence)
+│   │   │   ├── rk4.py        # RK4 pas fixe
+│   │   │   └── mcwf.py       # trajectoires Monte-Carlo
+│   │   ├── gates.py          # porte Z, calibration
+│   │   └── diagnostics.py    # trace, hermiticité, positivité, troncature → erreurs typées
+│   ├── config.py             # schéma pydantic, chargement YAML/JSON/TOML, valeurs par défaut
+│   ├── io.py                 # PERSISTANCE — dossier de run, Parquet/CSV, HDF5, JSON, métadonnées
+│   ├── plotting.py           # figures diagnostiques (matplotlib, backend Agg)
+│   ├── logging.py            # logs structurés (JSON lines fichier + console concise)
+│   ├── errors.py             # hiérarchie d'exceptions → codes de sortie
+│   └── cli.py                # INTERFACE — click ; aucun calcul ici
+├── configs/                  # exemples : decay_coherent.yaml, bitflip.yaml, zgate.yaml, sweep_alpha.yaml
+├── benchmarks/bench.py       # temps, mémoire, scaling, profil cProfile
+├── docs/
+│   ├── modele.md             # équations, hypothèses, unités, validité
+│   └── rapport/rapport.tex   # note technique LaTeX → PDF
+├── tests/                    # unitaires, analytiques, convergence, statistiques, CLI, non-régression
+├── app.py                    # Streamlit (client du moteur)
+└── analyse.py                # conservé : appelle la CLI/les fonctions pour régénérer figures/
+```
+
+Conventions : unités sans dimension (temps en $1/\kappa_2$ ou $1/K$ selon le modèle, documenté) ; `numpy.random.Generator` + `SeedSequence` passés explicitement, jamais d'état global ; aucun chemin absolu (tout relatif au dossier de sortie passé en argument) ; type hints partout, `mypy --strict` sur `catqubit/core`.
+
+## 3. Phases incrémentales
+
+Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → commit atomique.
+
+### Phase 1 — Socle : paquet, outillage, documentation du modèle
+- `pyproject.toml` (installable `pip install -e ".[dev]"`), ruff (lint + format), mypy, pytest ; CI mise à jour (3.12 + 3.13, ruff, mypy, pytest).
+- Découpage de `physics.py` en `core/` **sans changer les résultats** ; `catqubit/__init__.py` réexporte l'API actuelle (app.py et analyse.py inchangés fonctionnellement).
+- `docs/modele.md` : conventions (quadratures, vectorisation colonne, Wigner normalisée), Hamiltoniens, opérateurs de Lindblad, hypothèses (troncature de Fock, référentiel tournant, Markov), unités, domaines de validité (gap $4K\alpha^2 \gg \varepsilon_Z$, $\kappa_1 \ll \kappa_2$…).
+- `errors.py` + `diagnostics.py` : `TruncationError` (poids hors troncature > tolérance), `NumericalInstabilityError` (dérive de trace, perte d'hermiticité/positivité).
+- **Critère** : les 16 tests existants passent à l'identique + tests des diagnostics.
+
+### Phase 2 — Intégration temporelle de référence (exact + RK4)
+- Documenter dans `modele.md` : schéma RK4 sur $\dot\rho=\mathcal L\rho$, stabilité ($\Delta t\,|\lambda_{max}(\mathcal L)| \lesssim 2{,}78$), propagateur exact.
+- Observables : $\langle n\rangle$, $\langle \Pi\rangle$, $\langle X_L\rangle,\langle Z_L\rangle$, pureté, fidélité.
+- **Tests analytiques** :
+  - oscillateur amorti : $|\alpha\rangle \to |\alpha e^{-\kappa_1 t/2}\rangle$, $\langle n\rangle = |\alpha|^2 e^{-\kappa_1 t}$ ;
+  - parité d'un état cohérent sous perte : $\langle\Pi\rangle(t)=e^{-2|\alpha|^2 e^{-\kappa_1 t}}$ ;
+  - déphasage pur : populations de Fock constantes, cohérences $\rho_{mn}\propto e^{-\kappa_\varphi (m-n)^2 t/2}$ ;
+  - cohérence spectre ↔ dynamique : taux $\Gamma_X$, $\Gamma_Z$ ajustés sur $\rho(t)$ = valeurs propres du liouvillien (phase 0).
+- **Invariants** : $\mathrm{Tr}\,\rho = 1$, $\rho=\rho^\dagger$, $\lambda_{min}(\rho) \ge -\epsilon$.
+- **Convergence** : ordre RK4 mesuré $= 4 \pm 0{,}1$ contre la référence exacte ; convergence en troncature $N$.
+
+### Phase 3 — Monte-Carlo : trajectoires quantiques
+- Documenter l'algorithme (Hamiltonien effectif non hermitien $H_{eff}=H-\tfrac i2\sum L_k^\dagger L_k$, tirage du temps de saut par décroissance de la norme, choix du canal $\propto \|L_k\psi\|^2$), la variance et l'erreur statistique.
+- Graine configurable ; flux indépendants par trajectoire via `SeedSequence.spawn` (résultat identique quel que soit le découpage en lots/processus).
+- **Tests statistiques** : moyenne des trajectoires = Lindblad à $3\sigma$ ; erreur $\propto N_{traj}^{-1/2}$ (pente $-0{,}5 \pm 0{,}1$) ; norme de chaque trajectoire = 1 ; même graine ⇒ résultats bit-à-bit identiques ; nombre moyen de sauts $\kappa_1\!\int\!\langle n\rangle dt$ ; distribution des temps de bit-flip ≈ exponentielle de taux $\Gamma_X$ (test KS).
+
+### Phase 4 — Tranche verticale CLI + configuration + sorties
+- Schéma pydantic (validation des bornes : $N\ge2$, taux $\ge0$, $T>0$, solveur connu…), formats YAML/JSON/TOML, valeurs par défaut explicites.
+- Commandes :
+  - `catqubit validate CONFIG` — vérifie la config (et la troncature) sans calculer ;
+  - `catqubit run CONFIG [-o DIR] [--seed S] [--force]` — simulation → dossier de run ;
+  - `catqubit sweep CONFIG --param alpha=1:3:9` — balayage paramétrique ;
+  - `catqubit show RUN` / `catqubit list [DIR]` — synthèse des runs ;
+  - `catqubit plot RUN` — figures diagnostiques ;
+  - `catqubit bench` — (phase 6).
+- Dossier de run : `config.resolved.yaml`, `metadata.json` (version, hash git, versions des libs, graine, durée, plateforme), `timeseries.parquet` (repli CSV si pyarrow absent), `states.h5` (ρ(t) optionnel), `summary.json` (taux ajustés, erreurs, invariants), `run.log` (JSON lines).
+- UX / sécurité : pas d'écrasement sans `--force` (écriture dans un dossier temporaire puis renommage atomique), interruption Ctrl-C propre, messages d'erreur explicites ; codes de sortie : `0` succès, `1` erreur interne, `2` config/usage invalide, `3` échec numérique (troncature, instabilité), `130` interruption.
+- Tests d'intégration CLI (`click.testing.CliRunner`, `tmp_path`) : happy path, config invalide, fichier manquant, run existant, sortie illisible.
+
+### Phase 5 — Visualisations diagnostiques et non-régression
+- `plotting.py` : dynamique des observables + référence analytique, résidus, convergence (pas de temps, $N$, $N_{traj}$), histogrammes de sauts / temps de bit-flip, Wigner à plusieurs instants, tableau de synthèse.
+- `analyse.py` et `app.py` réécrits comme clients du moteur (aucun calcul dans l'interface).
+- Tests de **non-régression** : `tests/data/reference_*.json` (valeurs de référence figées avec tolérance), comparés à chaque exécution.
+
+### Phase 6 — Benchmarks, profilage, optimisation
+- `benchmarks/bench.py` : temps (médiane de répétitions), pic mémoire (`tracemalloc` + RSS), scaling en $N$ (dense $O(N^6)$ vs creux), en $T$ et en $N_{traj}$ ; profil `cProfile` des goulots ; résultats en CSV/JSON + figure log-log.
+- Optimisations candidates (uniquement si mesurées utiles) : liouvillien `scipy.sparse` + `expm_multiply`, réduction aux secteurs de parité, RK4 en forme matricielle ($O(N^3)$ au lieu de $O(N^4)$), trajectoires par lots vectorisés et/ou `multiprocessing`.
+- **Preuve de cohérence** : chaque solveur optimisé comparé à la référence (écart max sur $\rho(t)$ < $10^{-10}$ déterministe ; à $3\sigma$ pour le Monte-Carlo, et bit-à-bit à graine égale entre séquentiel et parallèle).
+
+### Phase 7 — Documentation finale et rapport LaTeX
+- `README.md` : présentation, installation, modèle, démarrage rapide, toutes les commandes et options, exemples de configs, interprétation des sorties, structure du projet.
+- `docs/rapport/rapport.tex` → PDF : note technique (modèle, schémas, validation, convergence, benchmarks) ; compilation via `tectonic` ou TeX Live si installable (sinon le `.tex` est livré et compilable, la limite sera signalée).
+- Nettoyage : `.gitignore` (runs/, caches, artefacts LaTeX), aucun fichier temporaire suivi, CI complète verte.
+
+## 4. Critères d'acceptation globaux
+- `pip install -e ".[dev]"` puis `pytest`, `ruff check`, `mypy` passent sans erreur.
+- `catqubit run configs/<exemple>.yaml` et `python analyse.py` fonctionnent sans intervention manuelle.
+- Chaque solveur est validé contre un résultat analytique ou la référence exacte, avec tolérance documentée.
+
+## 5. Points à valider
+1. **Dépôt cible** : `cat-qubit-simulator` (proposé). Alternative : un nouveau projet 13 dans `Ismaila`.
+2. **Formats de sortie** : Parquet (séries) + HDF5 (états ρ(t)) + JSON (synthèse) — d'accord, ou CSV seul pour limiter les dépendances ?
+3. **CLI** en `click` (déjà installé) — ou `typer` ?
+4. **Rapport LaTeX/PDF** en phase 7 — à conserver ?
+
+## 6. Avancement
+
+| Phase | Statut | Commit |
+|---|---|---|
+| 0 — Plan | ⏳ en attente de validation | — |
+| 1 — Socle | ☐ | |
+| 2 — Intégration de référence | ☐ | |
+| 3 — Monte-Carlo | ☐ | |
+| 4 — CLI, config, sorties | ☐ | |
+| 5 — Figures, non-régression | ☐ | |
+| 6 — Benchmarks, optimisation | ☐ | |
+| 7 — Documentation, rapport | ☐ | |
