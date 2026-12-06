@@ -1,6 +1,6 @@
 """Régénère toutes les figures et resultats.json.
 
-    python analyse.py        (~30 s)
+python analyse.py        (~30 s)
 """
 
 import json
@@ -13,7 +13,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from catqubit.physics import (
-    calibrate_z_gate, cat, cat_lifetimes, wigner, z_gate_fidelity, z_gate_theory,
+    calibrate_z_gate,
+    cat,
+    cat_lifetimes,
+    wigner,
+    z_gate_fidelity,
+    z_gate_theory,
 )
 
 FIG = Path(__file__).parent / "figures"
@@ -25,7 +30,9 @@ res = {}
 N = 40
 g = np.linspace(-4.5, 4.5, 241)
 fig, axes = plt.subplots(1, 3, figsize=(13, 4.0), constrained_layout=True)
-for ax, (alpha, s, lab) in zip(axes, [(2.0, +1, "|C+⟩, α = 2"), (2.0, -1, "|C−⟩, α = 2"), (1.0, +1, "|C+⟩, α = 1")]):
+for ax, (alpha, s, lab) in zip(
+    axes, [(2.0, +1, "|C+⟩, α = 2"), (2.0, -1, "|C−⟩, α = 2"), (1.0, +1, "|C+⟩, α = 1")], strict=True
+):
     W = wigner(cat(N, alpha, s), g, g)
     im = ax.contourf(g, g, W, levels=60, cmap="RdBu_r", vmin=-1 / np.pi, vmax=1 / np.pi)
     ax.set(title=lab, xlabel="x", ylabel="p", aspect="equal")
@@ -71,7 +78,11 @@ ff = [z_gate_fidelity(e, 40, 2.0) for e in ee]
 fig, ax = plt.subplots(figsize=(5.5, 3.8), constrained_layout=True)
 ax.plot(ee / e0, ff)
 ax.axvline(1, color="k", ls=":")
-ax.set(xlabel="ε_Z / ε_théorie", ylabel="fidélité |⟨C−|U|C+⟩|²", title="Sensibilité à l'erreur d'amplitude (α = 2)")
+ax.set(
+    xlabel="ε_Z / ε_théorie",
+    ylabel="fidélité |⟨C−|U|C+⟩|²",
+    title="Sensibilité à l'erreur d'amplitude (α = 2)",
+)
 fig.savefig(FIG / "03_robustesse_porte_z.png")
 plt.close(fig)
 
@@ -90,8 +101,11 @@ fig, ax = plt.subplots(figsize=(6.5, 4.3), constrained_layout=True)
 ax.semilogy(n_bar, 1 / GX, "o-", color="C3", label="temps de bit-flip 1/Γ_X")
 ax.semilogy(n_bar, 1 / GZ, "s-", color="C0", label="temps de phase-flip 1/Γ_Z")
 ax.semilogy(n_bar, 1 / (2 * k1 * n_bar), "k--", lw=1, label="théorie 1/(2κ₁|α|²)")
-ax.set(xlabel="nombre moyen de photons |α|²", ylabel="temps de vie (unités de 1/κ₂)",
-       title=f"Chat dissipatif, κ₁/κ₂ = {k1:g}")
+ax.set(
+    xlabel="nombre moyen de photons |α|²",
+    ylabel="temps de vie (unités de 1/κ₂)",
+    title=f"Chat dissipatif, κ₁/κ₂ = {k1:g}",
+)
 ax.legend()
 fig.savefig(FIG / "04_bitflip_vs_phaseflip.png")
 plt.close(fig)
@@ -107,5 +121,11 @@ res["chat_dissipatif"] = {
 
 (Path(__file__).parent / "resultats.json").write_text(json.dumps(res, indent=2, ensure_ascii=False))
 print(json.dumps({k: v for k, v in res.items() if not isinstance(v, dict)}, indent=2))
-print("pente bit-flip :", round(slope, 3), "| Γ_Z/2κ₁n̄ :", round(res["chat_dissipatif"]["Gamma_Z_sur_2kappa1_nbar(nbar=6)"], 4),
-      "| écart porte Z :", res["porte_z"]["ecart_relatif_max_alpha>=2"])
+print(
+    "pente bit-flip :",
+    round(slope, 3),
+    "| Γ_Z/2κ₁n̄ :",
+    round(res["chat_dissipatif"]["Gamma_Z_sur_2kappa1_nbar(nbar=6)"], 4),
+    "| écart porte Z :",
+    res["porte_z"]["ecart_relatif_max_alpha>=2"],
+)

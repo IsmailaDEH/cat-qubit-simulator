@@ -1,5 +1,2 @@
-numpy>=1.26
-scipy>=1.11
-matplotlib>=3.8
-streamlit>=1.30
-pytest>=8.0
+# Déploiement Streamlit : installe le paquet et l'interface.
+.[app]

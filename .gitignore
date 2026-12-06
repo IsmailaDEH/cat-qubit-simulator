@@ -1,3 +1,29 @@
+# Python
 __pycache__/
 *.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.env
+
+# Outils
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+*.prof
+
+# Sorties de simulation (régénérables)
+runs/
+benchmarks/results/
+
+# LaTeX : fichiers intermédiaires
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz

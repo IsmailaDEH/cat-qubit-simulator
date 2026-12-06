@@ -2,8 +2,16 @@ import numpy as np
 import pytest
 
 from catqubit.physics import (
-    calibrate_z_gate, cat, cat_lifetimes, coherent, destroy, parity,
-    suggested_dimension, wigner, wigner_bruteforce, z_gate_theory,
+    calibrate_z_gate,
+    cat,
+    cat_lifetimes,
+    coherent,
+    destroy,
+    parity,
+    suggested_dimension,
+    wigner,
+    wigner_bruteforce,
+    z_gate_theory,
 )
 
 N = 30
@@ -26,9 +34,15 @@ def test_cats_orthogonal():
     assert abs(np.vdot(cat(N, 1.5, +1), cat(N, 1.5, -1))) < 1e-12
 
 
-@pytest.mark.parametrize("state", [
-    coherent(N, 1 + 0.5j), cat(N, 1.5, -1), np.eye(N)[1], np.eye(N)[3],
-])
+@pytest.mark.parametrize(
+    "state",
+    [
+        coherent(N, 1 + 0.5j),
+        cat(N, 1.5, -1),
+        np.eye(N)[1],
+        np.eye(N)[3],
+    ],
+)
 def test_wigner_matches_displaced_parity(state):
     x = np.linspace(-3, 3, 9)
     assert np.max(np.abs(wigner(state, x, x) - wigner_bruteforce(state, x, x))) < 1e-10

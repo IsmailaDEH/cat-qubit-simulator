@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "catqubit"
+version = "0.2.0"
+description = "Moteur de simulation de qubits de chat bosoniques (Lindblad, trajectoires quantiques, Wigner)"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Ismaila AMADOU DEH" }]
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "matplotlib>=3.8",
+    "pydantic>=2.5",
+    "PyYAML>=6.0",
+    "click>=8.1",
+    "pyarrow>=14",
+    "h5py>=3.9",
+]
+
+[project.optional-dependencies]
+app = ["streamlit>=1.30"]
+dev = ["pytest>=8.0", "ruff>=0.5", "mypy>=1.10", "types-PyYAML"]
+
+[tool.setuptools.packages.find]
+include = ["catqubit*"]
+
+[tool.setuptools.package-data]
+catqubit = ["py.typed"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["slow: tests longs (> 5 s), exclus par -m 'not slow'"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "NPY", "SIM", "RUF"]
+# Caractères mathématiques unicode (α, ⟨⟩, ×, −) volontaires dans docstrings et messages ;
+# N, K, L (notations physiques) en majuscules.
+ignore = ["RUF001", "RUF002", "RUF003", "E741", "N802", "N803", "N806"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["catqubit"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = true
+no_implicit_optional = true
+
+[[tool.mypy.overrides]]
+module = "catqubit.core.*"
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["scipy.*", "h5py.*", "pyarrow.*", "matplotlib.*", "streamlit.*"]
+ignore_missing_imports = true

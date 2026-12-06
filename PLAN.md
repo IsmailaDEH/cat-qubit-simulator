@@ -1,6 +1,6 @@
 # PLAN — `catqubit` : moteur de simulation de qubits de chat dissipatifs
 
-> Statut : **Phase 0 — en attente de validation.** Aucun code applicatif ne sera écrit avant validation explicite.
+> Statut : plan validé le 2026-12-06 (choix par défaut : ce dépôt, Parquet + HDF5 + JSON, `click`, rapport LaTeX).
 
 ## 0. État des lieux (inspection du 2026-12-06)
 
@@ -136,12 +136,22 @@ Chaque phase : tests verts + `ruff` + `mypy` → mise à jour de ce fichier → 
 3. **CLI** en `click` (déjà installé) — ou `typer` ?
 4. **Rapport LaTeX/PDF** en phase 7 — à conserver ?
 
-## 6. Avancement
+## 6. Journal des phases
+
+### Phase 1 — terminée
+- Paquet installable (`pyproject.toml`), ruff + mypy configurés, CI (Python 3.12/3.13 : lint, types, tests).
+- `physics.py` découpé en `core/{operators,states,wigner,models,lindblad,gates,diagnostics}.py` ; `physics.py` reste comme module de compatibilité ; `SystemSpec` (dataclass figée et validée) décrit H et les L_k, y compris le bain thermique.
+- `errors.py` (codes 2/3) et `diagnostics.py` (trace, hermiticité, positivité, norme, NaN, troncature a priori et a posteriori).
+- `docs/modele.md` §1–7.
+- 25 nouveaux tests (41 au total).
+- **Non-régression** : `analyse.py` redonne `resultats.json` à 10⁻⁹ près, sauf Γ_X(|α|² = 6) ≈ 7 × 10⁻¹⁰ (écart 0,3 %). Cette valeur est au plancher de précision de la diagonalisation dense (ε_machine‖ℒ‖ ~ 10⁻¹²) et l'écart vient de la version de LAPACK. À traiter en phase 6 (valeur propre la plus proche de 0 par shift-invert).
+
+## 7. Avancement
 
 | Phase | Statut | Commit |
 |---|---|---|
-| 0 — Plan | ⏳ en attente de validation | — |
-| 1 — Socle | ☐ | |
+| 0 — Plan | ✅ validé | `PLAN.md` |
+| 1 — Socle | ✅ 41 tests, ruff, mypy (strict sur `core/`) | voir journal |
 | 2 — Intégration de référence | ☐ | |
 | 3 — Monte-Carlo | ☐ | |
 | 4 — CLI, config, sorties | ☐ | |
